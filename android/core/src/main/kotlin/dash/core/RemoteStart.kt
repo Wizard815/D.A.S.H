@@ -43,7 +43,7 @@ object RemoteStart {
         }.toString()
     }
 
-    /** The bridge's status text ("ok: waking the Pi", "refused: ...", "busy: ..."). */
+    /** The bridge's status text ("ok: start done", "refused: ...", "busy: ..."). */
     enum class Outcome { OK, REFUSED, BUSY, READY, OTHER }
 
     fun outcome(status: String): Outcome = when {

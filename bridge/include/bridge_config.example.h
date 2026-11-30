@@ -4,9 +4,6 @@
 // DASH's MAC (Links > Device info on DASH). Empty: send to everyone in
 // range (broadcast, not encrypted).
 #define BRIDGE_DASH_MAC ""
-// The fob module's MAC (an Atlas mod with its own battery, A.T.L.A.S
-// modules/fob). Empty: no fob module. It uses the same ESP-NOW key.
-#define BRIDGE_FOB_MAC ""
 // 16 characters, the same as DASH_ESPNOW_KEY on DASH. Empty: not encrypted.
 #define BRIDGE_ESPNOW_KEY ""
 // The truck network's channel (hostapd on the Pi is pinned to 6).
@@ -31,13 +28,48 @@
 #define BRIDGE_UART_TX 21    // to Pi RXD (GPIO15)
 #define BRIDGE_AWAKE_PIN 3   // from a Pi GPIO that is high while the Pi runs (0-5 only: it wakes the C3)
 #define BRIDGE_WAKE_PIN 4    // to the Witty Pi switch line (Pi header GPIO4): pulled low to wake
+#define BRIDGE_PIN_LOCK 5    // fob buttons, each through a PC817 optocoupler
+#define BRIDGE_PIN_UNLOCK 6
+#define BRIDGE_PIN_START 7
+#define BRIDGE_PIN_ACC 10    // ignition sense: a PC817 from ACC pulls it low
+#define BRIDGE_PIN_SDA 0     // DS3231 clock
+#define BRIDGE_PIN_SCL 1
 #else
 // Classic ESP32 dev board (ESP-WROOM-32, 30 pins). Labels on the board.
 #define BRIDGE_UART_RX 16    // "RX2", to Pi TXD (GPIO14)
 #define BRIDGE_UART_TX 17    // "TX2", to Pi RXD (GPIO15)
 #define BRIDGE_AWAKE_PIN 27  // "D27", from the Pi's awake GPIO (must be an RTC pin: it wakes the ESP32)
 #define BRIDGE_WAKE_PIN 25   // "D25", to the Witty Pi switch line (Pi header GPIO4): pulled low to wake
+#define BRIDGE_PIN_LOCK 18   // "D18", fob buttons, each through a PC817 optocoupler
+#define BRIDGE_PIN_UNLOCK 19 // "D19"
+#define BRIDGE_PIN_START 23  // "D23"
+#define BRIDGE_PIN_ACC 26    // "D26", ignition sense: a PC817 from ACC pulls it low
+#define BRIDGE_PIN_SDA 21    // "D21", DS3231 clock
+#define BRIDGE_PIN_SCL 22    // "D22"
 #endif
+
+// The fob (A.T.L.A.S docs/remote-start.md). Set each to 1 once it's wired;
+// 0 leaves that pin alone.
+#define BRIDGE_HAS_FOB 0     // lock, unlock and start buttons
+#define BRIDGE_HAS_ACC 0     // ignition sense (without it, the truck's own remote start refuses with the key on)
+#define BRIDGE_HAS_RTC 0     // DS3231 clock: needed for a schedule you can trust
+#if BRIDGE_HAS_FOB
+#define BRIDGE_FOB_LOCK_PIN BRIDGE_PIN_LOCK
+#define BRIDGE_FOB_UNLOCK_PIN BRIDGE_PIN_UNLOCK
+#define BRIDGE_FOB_START_PIN BRIDGE_PIN_START
+#endif
+#if BRIDGE_HAS_ACC
+#define BRIDGE_ACC_PIN BRIDGE_PIN_ACC
+#endif
+#if BRIDGE_HAS_RTC
+#define BRIDGE_RTC_SDA BRIDGE_PIN_SDA
+#define BRIDGE_RTC_SCL BRIDGE_PIN_SCL
+#endif
+// Your time zone (POSIX form), for the schedule's times.
+#define BRIDGE_TZ "EST5EDT,M3.2.0,M11.1.0"
+// 1 if the truck parks outside at home. 0: scheduled starts never run while
+// a home Wi-Fi name is in range, in case it's in the garage (carbon monoxide).
+#define BRIDGE_HOME_IS_OUTSIDE 0
 
 // Remote start over Bluetooth while the Pi is off (A.T.L.A.S docs/remote-start.md).
 // The 32-byte start key as 64 hex characters, the same one truckd and the

@@ -24,9 +24,12 @@ jobs:
         run: pio test -e native
       - name: Build for the board
         run: pio run -e freenove_40
-      - name: Build the Atlas bridge (ESP32-C3)
+      - name: Atlas bridge fob tests (host)
         working-directory: bridge
-        run: pio run
+        run: pio test -e native
+      - name: Build the Atlas bridge (ESP32-C3 and classic ESP32)
+        working-directory: bridge
+        run: pio run -e c3_supermini -e esp32dev
       - name: Check the Atlas simulator script
         working-directory: tools
         run: bash -n atlas-sim.sh && bash -n atlas-sign.sh
