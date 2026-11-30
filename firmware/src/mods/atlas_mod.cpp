@@ -769,9 +769,9 @@ void AtlasMod::fobCommand(const char* c, uint32_t now) {
   snprintf(body, sizeof body, "{\"c\":\"%s\",\"nonce\":\"%s\",\"exp\":%lu}", c, nonce, (unsigned long)(unix + 25));
   String reply;
   int code = fobHttp("POST", "/api/cmd/fob", body, &reply);
-  if (code == 202 || code == 200) snprintf(fobMsg_, sizeof fobMsg_, "%s sent. Waiting for the fob module...", dash::fobActionWords(c));
+  if (code == 202 || code == 200) snprintf(fobMsg_, sizeof fobMsg_, "%s sent. Waiting for the fob...", dash::fobActionWords(c));
   else errorWords(reply, code, fobMsg_, sizeof fobMsg_);
-  fobNext_ = now + 12000;  // the fob module answers within ~10 s
+  fobNext_ = now + 12000;  // the bridge answers within ~10 s
   fobRev_++;
 }
 
@@ -794,7 +794,7 @@ void AtlasMod::drawFob(uint32_t now) {
     return;
   }
   if (!fobReachable()) {
-    wrap("Join the truck Wi-Fi to use the fob module. Its schedule keeps running on its own.", 16, kBodyY + 8, W - 32, 2, MUTED, BG, 4);
+    wrap("Join the truck Wi-Fi to use the fob. Its schedule keeps running on its own.", 16, kBodyY + 8, W - 32, 2, MUTED, BG, 4);
     return;
   }
   char a[72], b[72];

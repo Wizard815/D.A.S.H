@@ -52,6 +52,8 @@ Examples:
 | `ping` / `pong` | the bridge answers with its MAC |
 | `need` | `sync` 1 or 0: whether data is waiting. The bridge also reads every `sync` frame it relays. |
 | `hi` | the bridge says its MAC when it starts |
+| `fob` | truckd to bridge: press now (`a` start, lock, unlock_driver, unlock_all). Bridge to truckd: what it did (`a`, `via` app / ble / schedule, `ok`, `msg`, `ts`) |
+| `sched` | truckd to bridge: the start schedule (`e`, `skip`, `until`, `off`); answered with `ok` and `n`. See [atlas.md](atlas.md), "The fob" |
 | `off` | bridge to truckd: please shut down. `why` is `acc` (ignition off 60 s), `lowbatt` (reserve pack under `BRIDGE_LOWBATT_SOC`) or `done` (a wake the bridge made is over). truckd answers with `bye` and halts; the bridge cuts the 5 V buck 10 s after the awake pin drops. |
 
 ## Owner tools (not on these frames)

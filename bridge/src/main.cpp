@@ -1,4 +1,4 @@
-// Atlas bridge (ESP32-C3). Two jobs on one small chip:
+// Atlas bridge (ESP32-C3, or a classic ESP32). Two jobs on one small chip:
 //
 // Bridge mode, while the Pi's awake pin is high: every line of JSON on the
 // UART (a dash-mod frame from truckd) goes out over ESP-NOW to DASH, and
@@ -12,22 +12,29 @@
 // The Pi's power: the bridge holds BRIDGE_POWER_PIN (the 5 V buck's EN) high
 // while the Pi should be on; the hardware ORs it with ignition, so the key
 // always powers the Pi. The bridge turns the Pi on for a home sync, the LTE
-// light sync, a Bluetooth start, or ignition. On ignition off (after 60 s for
-// the last sync), low battery, or when a wake's job is done, it asks truckd
-// to shut down with {"m":"bridge","t":"off","why":"acc|lowbatt|done"} on the
-// UART. It drops EN only after the awake pin has been low for 10 s, never
-// while it's high. See A.T.L.A.S docs/system-map.md, "Power: lowest draw".
+// light sync, a start (Bluetooth or scheduled: truckd logs it and watches
+// the run), or ignition. On ignition off (after 60 s for the last sync), low
+// battery, or when a wake's job is done, it asks truckd to shut down with
+// {"m":"bridge","t":"off","why":"acc|lowbatt|done"} on the UART. It drops
+// EN only after the awake pin has been low for 10 s, never while it's high.
+// See A.T.L.A.S docs/system-map.md, "Power: lowest draw".
+//
+// The fob: a spare key fob wired to this board through optocouplers. The
+// bridge presses its buttons for a remote start, lock or unlock, from truckd
+// (UART), from a phone over Bluetooth (signed), or from its own schedule,
+// which runs with the Pi off. The rules a start must pass are in
+// lib/fob_core. Every action is logged to truckd when the Pi is up.
 //
 // Remote start over Bluetooth, also in scan mode: every few seconds it wakes,
 // listens on BLE, and sleeps again. A phone writes a signed start; the bridge
-// checks the signature, wakes the Pi, and hands the request to truckd on the
-// UART once the Pi is up. truckd checks it again and does the fob press and
-// the safety checks. See docs/mods/atlas.md, "Remote start over Bluetooth".
+// checks the signature and the start rules and presses the fob at once.
+// See docs/mods/atlas.md, "Remote start over Bluetooth".
 //
 // Frames for the bridge itself use "m":"bridge": ping -> pong,
 // {"m":"bridge","t":"need","sync":1} to say there is (or isn't) data waiting,
-// and the bridge's own {"m":"bridge","t":"off","why":...} to truckd.
-// truckd's "hi" frames carry "ts", which sets the bridge's clock.
+// "sched" to set the schedule, "fob" to press now, and the bridge's own
+// "off" to truckd. truckd's frames carry
+// "ts", which sets the bridge's clock (and the DS3231, when there is one).
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -35,8 +42,13 @@
 #include <esp_now.h>
 #include <esp_sleep.h>
 #include <esp_wifi.h>
+#if !CONFIG_IDF_TARGET_ESP32C3
+#include <driver/rtc_io.h>
+#endif
 #include <mbedtls/md.h>
 #include <Preferences.h>
+#include <Wire.h>
+#include <fob_core.h>
 #include <sys/time.h>
 
 #include <NimBLEDevice.h>
@@ -60,8 +72,28 @@
 #ifndef BRIDGE_BLE_LISTEN_MS
 #define BRIDGE_BLE_LISTEN_MS 1500
 #endif
-#ifndef BRIDGE_FOB_MAC
-#define BRIDGE_FOB_MAC ""
+// The fob, the ignition sense and the clock chip: -1 when not wired.
+#ifndef BRIDGE_FOB_LOCK_PIN
+#define BRIDGE_FOB_LOCK_PIN -1
+#endif
+#ifndef BRIDGE_FOB_UNLOCK_PIN
+#define BRIDGE_FOB_UNLOCK_PIN -1
+#endif
+#ifndef BRIDGE_FOB_START_PIN
+#define BRIDGE_FOB_START_PIN -1
+#endif
+#ifndef BRIDGE_ACC_PIN
+#define BRIDGE_ACC_PIN -1
+#endif
+#ifndef BRIDGE_RTC_SDA
+#define BRIDGE_RTC_SDA -1
+#define BRIDGE_RTC_SCL -1
+#endif
+#ifndef BRIDGE_TZ
+#define BRIDGE_TZ "EST5EDT,M3.2.0,M11.1.0"
+#endif
+#ifndef BRIDGE_HOME_IS_OUTSIDE
+#define BRIDGE_HOME_IS_OUTSIDE 0
 #endif
 #ifndef BRIDGE_LTE_SYNC_EVERY_H
 #define BRIDGE_LTE_SYNC_EVERY_H 0
@@ -71,15 +103,11 @@
 #ifndef BRIDGE_POWER_PIN
 #ifdef BRIDGE_WAKE_PIN
 #define BRIDGE_POWER_PIN BRIDGE_WAKE_PIN
-#else
+#elif CONFIG_IDF_TARGET_ESP32C3
 #define BRIDGE_POWER_PIN 4
+#else
+#define BRIDGE_POWER_PIN 25
 #endif
-#endif
-#ifndef BRIDGE_HAS_ACC
-#define BRIDGE_HAS_ACC 0
-#endif
-#ifndef BRIDGE_ACC_PIN
-#define BRIDGE_ACC_PIN 10
 #endif
 #ifndef BRIDGE_LOWBATT_SOC
 #define BRIDGE_LOWBATT_SOC 15
@@ -95,7 +123,7 @@ constexpr uint32_t kAccGraceMs = 60000;     // after ignition off: time for the 
 constexpr uint32_t kStuckMs = 45UL * 60UL * 1000UL;  // asked to shut down, still up: alert, leave it on
 constexpr int64_t kBootTimeoutS = 300;      // turned on but never came up: turn it off again
 
-// Why the Pi is on (kept across sleep, for truckd's log and the off rules).
+// Why the Pi is on (kept across sleep, for the off rules and the log).
 enum class Why : uint8_t { None, Home, Lte, Start, Acc, Fob, Unknown };
 const char* whyText(Why w) {
   switch (w) {
@@ -115,7 +143,13 @@ RTC_DATA_ATTR uint8_t wakesTried = 0;
 RTC_DATA_ATTR int64_t nextScanAt = 0;  // seconds on the RTC clock; 0: look now
 RTC_DATA_ATTR int64_t nextLteAt = 0;  // next LTE sync wake while parked
 RTC_DATA_ATTR bool clockSet = false;   // set from truckd's "ts", kept across sleep
-RTC_DATA_ATTR char pending[232] = "";  // a checked start waiting for the Pi
+// Fob actions taken while the Pi was off, for truckd when it's back.
+RTC_DATA_ATTR char logq[4][120];
+RTC_DATA_ATTR uint8_t nLog = 0;
+RTC_DATA_ATTR int64_t lastStart = -100000;
+RTC_DATA_ATTR uint32_t startsDay = 0;   // yyyymmdd of startsToday
+RTC_DATA_ATTR uint8_t startsToday = 0;  // scheduled starts that day
+RTC_DATA_ATTR uint32_t ranDay[fob::kMaxEntries];
 RTC_DATA_ATTR uint32_t usedNonces[8];  // fingerprints of nonces already taken
 RTC_DATA_ATTR uint8_t usedAt = 0;
 RTC_DATA_ATTR int64_t lastBleWake = -1000;
@@ -140,41 +174,25 @@ const uint8_t kBroadcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 // ESP-NOW receive queue (the callback runs in the Wi-Fi task).
 struct Slot {
   uint8_t len;
-  bool fob;  // from the fob module (else DASH)
   char data[kFrameMax + 1];
 };
 Slot ring[8];
 volatile int head = 0, tail = 0;
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 
-uint8_t fobMac[6];
-bool haveFob = false;
-
 void onRecv(const uint8_t* mac, const uint8_t* data, int len) {
   if (len <= 0 || len > (int)kFrameMax) return;
-  bool fob = haveFob && memcmp(mac, fobMac, 6) == 0;
-  if (!fob && haveDash && memcmp(mac, dashMac, 6) != 0) return;  // only DASH and the fob module
+  if (haveDash && memcmp(mac, dashMac, 6) != 0) return;  // only DASH
   portENTER_CRITICAL(&mux);
   int next = (head + 1) % 8;
   if (next != tail) {
     memcpy(ring[head].data, data, len);
     ring[head].data[len] = 0;
     ring[head].len = len;
-    ring[head].fob = fob;
     head = next;
   }
   portEXIT_CRITICAL(&mux);
 }
-
-// truckd's frames for the fob module wait here for its next poll (it sleeps
-// between polls, every 10 s parked). Kept 30 s, like the commands' expiry.
-struct FobOut {
-  char data[kFrameMax + 1];
-  uint8_t len;
-  uint32_t atMs;
-};
-FobOut fobOut[4];
-int nFobOut = 0;
 
 bool parseMac(const char* t, uint8_t out[6]) {
   unsigned v[6];
@@ -191,12 +209,21 @@ void sendLine(const char* s) {
 // ---------- scan mode ----------
 void sleepNow(bool withTimer, uint32_t seconds) {
   WiFi.mode(WIFI_OFF);
+#if CONFIG_IDF_TARGET_ESP32C3
   esp_deep_sleep_enable_gpio_wakeup(1ULL << BRIDGE_AWAKE_PIN, ESP_GPIO_WAKEUP_GPIO_HIGH);
+#else
+  // Classic ESP32: wake on an RTC pin going high, pulled down while asleep
+  // so a Pi that's off (pin floating) doesn't wake it.
+  rtc_gpio_pullup_dis((gpio_num_t)BRIDGE_AWAKE_PIN);
+  rtc_gpio_pulldown_en((gpio_num_t)BRIDGE_AWAKE_PIN);
+  esp_sleep_enable_ext0_wakeup((gpio_num_t)BRIDGE_AWAKE_PIN, 1);
+#endif
   if (withTimer) esp_sleep_enable_timer_wakeup((uint64_t)seconds * 1000000ULL);
   Serial.flush();
   esp_deep_sleep_start();
 }
 
+// ---------- the Pi's power ----------
 // Drives EN and holds the level through deep sleep (the pad keeps it while
 // the chip sleeps).
 void applyPower() {
@@ -224,15 +251,221 @@ void piOff(const char* because) {
   applyPower();
 }
 
-bool accOn() {
-#if BRIDGE_HAS_ACC
-  return digitalRead(BRIDGE_ACC_PIN) == LOW;  // PC817 pulls it low with the key on
+bool batteryLow() { return lastSoc >= 0 && lastSoc < BRIDGE_LOWBATT_SOC; }
+
+
+// ---------- clock ----------
+// The ESP32's own clock drifts minutes a day in deep sleep and is lost when
+// power is. A DS3231 chip on I2C keeps it for the schedule.
+bool haveRtcChip() { return BRIDGE_RTC_SDA >= 0 && BRIDGE_RTC_SCL >= 0; }
+
+uint8_t bcd(uint8_t v) { return (uint8_t)((v / 10) << 4 | (v % 10)); }
+uint8_t unbcd(uint8_t v) { return (uint8_t)((v >> 4) * 10 + (v & 0x0F)); }
+
+void rtcChipWrite(time_t t) {
+  if (!haveRtcChip()) return;
+  struct tm u;
+  gmtime_r(&t, &u);
+  Wire.begin(BRIDGE_RTC_SDA, BRIDGE_RTC_SCL);
+  Wire.beginTransmission(0x68);
+  Wire.write(0);
+  Wire.write(bcd(u.tm_sec));
+  Wire.write(bcd(u.tm_min));
+  Wire.write(bcd(u.tm_hour));
+  Wire.write(bcd(u.tm_wday + 1));
+  Wire.write(bcd(u.tm_mday));
+  Wire.write(bcd(u.tm_mon + 1));
+  Wire.write(bcd(u.tm_year - 100));
+  Wire.endTransmission();
+}
+
+// Sets the clock from the DS3231 (it holds UTC). False when there's none.
+bool rtcChipRead() {
+  if (!haveRtcChip()) return false;
+  Wire.begin(BRIDGE_RTC_SDA, BRIDGE_RTC_SCL);
+  Wire.beginTransmission(0x68);
+  Wire.write(0);
+  if (Wire.endTransmission() != 0 || Wire.requestFrom(0x68, 7) != 7) return false;
+  uint8_t r[7];
+  for (uint8_t& b : r) b = Wire.read();
+  struct tm u = {};
+  u.tm_sec = unbcd(r[0] & 0x7F);
+  u.tm_min = unbcd(r[1]);
+  u.tm_hour = unbcd(r[2] & 0x3F);
+  u.tm_mday = unbcd(r[4]);
+  u.tm_mon = unbcd(r[5] & 0x1F) - 1;
+  u.tm_year = unbcd(r[6]) + 100;
+  // mktime reads local time; with TZ set to UTC for a moment it reads UTC.
+  setenv("TZ", "UTC0", 1);
+  tzset();
+  time_t t = mktime(&u);
+  setenv("TZ", BRIDGE_TZ, 1);
+  tzset();
+  if (t < 1700000000) return false;  // never set, or the battery died
+  struct timeval tv = {t, 0};
+  settimeofday(&tv, nullptr);
+  return true;
+}
+
+void setClock(long long ts) {
+  struct timeval tv = {(time_t)ts, 0};
+  int64_t was = nowS();
+  settimeofday(&tv, nullptr);
+  nextScanAt += nowS() - was;  // keep the next look the same distance away
+  if (nextLteAt) nextLteAt += nowS() - was;
+  if (lastStart > 0) lastStart += nowS() - was;
+  if (powerOn) powerOnAt += nowS() - was;
+  if (!clockSet || llabs(nowS() - was) > 30) rtcChipWrite((time_t)ts);
+  clockSet = true;
+}
+
+bool localNow(struct tm& out) {
+  if (!clockSet) return false;
+  time_t t = (time_t)nowS();
+  localtime_r(&t, &out);
+  return true;
+}
+
+// ---------- the fob ----------
+bool fobWired() { return BRIDGE_FOB_LOCK_PIN >= 0 && BRIDGE_FOB_UNLOCK_PIN >= 0 && BRIDGE_FOB_START_PIN >= 0; }
+
+bool ignitionOn() {
+#if BRIDGE_ACC_PIN >= 0
+  return digitalRead(BRIDGE_ACC_PIN) == LOW;  // the ACC optocoupler pulls it low
 #else
-  return false;
+  return false;  // unknown: the truck's own remote start refuses with the key on
 #endif
 }
 
-bool batteryLow() { return lastSoc >= 0 && lastSoc < BRIDGE_LOWBATT_SOC; }
+fob::Schedule sched;
+bool schedLoaded = false;
+
+void loadSched() {
+  if (schedLoaded) return;
+  schedLoaded = true;
+  Preferences p;
+  p.begin("bridge", true);
+  fob::Schedule s;
+  if (p.getBytesLength("sched") == sizeof s && p.getBytes("sched", &s, sizeof s) == sizeof s && s.version == 1) sched = s;
+  p.end();
+}
+
+bool storeSched(const fob::Schedule& s) {
+  Preferences p;
+  p.begin("bridge", false);
+  bool ok = p.putBytes("sched", &s, sizeof s) == sizeof s;
+  p.end();
+  if (ok) {
+    sched = s;
+    schedLoaded = true;
+  }
+  return ok;
+}
+
+// A new schedule from truckd: entries start fresh.
+bool saveSched(const fob::Schedule& s) {
+  if (!storeSched(s)) return false;
+  for (uint32_t& d : ranDay) d = 0;
+  return true;
+}
+
+// One line for truckd: now when the Pi is up, else kept for later.
+void logAction(bool piUp, const char* line) {
+  Serial.println(line);
+  if (piUp) {
+    sendLine(line);
+    return;
+  }
+  if (nLog == 4) {  // full: drop the oldest
+    memmove(logq[0], logq[1], 3 * sizeof logq[0]);
+    nLog = 3;
+  }
+  snprintf(logq[nLog++], sizeof logq[0], "%s", line);
+}
+
+void flushLog() {
+  for (int i = 0; i < nLog; i++) sendLine(logq[i]);
+  nLog = 0;
+}
+
+bool homeInRange();
+
+// Presses the fob for one action, after the start rules. Returns what
+// happened in plain words and logs it. via: app, ble, schedule.
+const char* runAction(uint8_t action, const char* via, bool piUp) {
+  static char msg[96];
+  const char* refused = nullptr;
+  bool scheduled = !strcmp(via, "schedule");
+  struct tm lt;
+  bool haveTime = localNow(lt);
+  if (haveTime && startsDay != fob::ymd(lt)) {
+    startsDay = fob::ymd(lt);
+    startsToday = 0;
+  }
+  if (!fobWired()) {
+    refused = "no fob is wired to the bridge";
+  } else if (action == fob::kStart) {
+    fob::Guard g;
+    g.ignitionOn = ignitionOn();
+    g.scheduled = scheduled;
+    g.homeOutside = BRIDGE_HOME_IS_OUTSIDE;
+    g.atHome = scheduled && !g.homeOutside && homeInRange();
+    g.lastStart = lastStart;
+    g.startsToday = startsToday;
+    refused = fob::refuseStart(g, nowS());
+  }
+  if (!refused) {
+    static const int pins[3] = {BRIDGE_FOB_LOCK_PIN, BRIDGE_FOB_UNLOCK_PIN, BRIDGE_FOB_START_PIN};
+    fob::Press ps[3];
+    int n = fob::presses(action, ps);
+    for (int i = 0; i < n; i++) {
+      if (i) delay(fob::kGapMs);
+      digitalWrite(pins[ps[i].button], HIGH);  // lights the optocoupler: button held
+      delay(ps[i].holdMs);
+      digitalWrite(pins[ps[i].button], LOW);
+    }
+    if (action == fob::kStart) {
+      lastStart = nowS();
+      if (scheduled) startsToday++;
+      // The truck is running: turn the Pi on so truckd logs it at once and
+      // watches the run (it asks to shut down again with "done").
+      if (!piUp) piOn(scheduled ? Why::Fob : Why::Start);
+    }
+    snprintf(msg, sizeof msg, "ok: %s done", fob::actionName(action));
+  } else {
+    snprintf(msg, sizeof msg, "refused: %s", refused);
+  }
+  char line[120];
+  snprintf(line, sizeof line, "{\"m\":\"bridge\",\"t\":\"fob\",\"a\":\"%s\",\"via\":\"%s\",\"ok\":%d,\"msg\":\"%s\",\"ts\":%lld}",
+           fob::actionName(action), via, refused ? 0 : 1, refused ? refused : "done", (long long)nowS());
+  logAction(piUp, line);
+  return msg;
+}
+
+// Runs a schedule entry that's due. Returns seconds until the next one, or 0.
+uint32_t checkSchedule(bool piUp) {
+  loadSched();
+  struct tm lt;
+  if (!sched.n || !localNow(lt)) return 0;
+  int i = fob::dueEntry(sched, lt, ranDay);
+  if (i >= 0) {
+    ranDay[i] = fob::ymd(lt);
+    if (fob::dayOff(sched, lt, nowS())) {
+      Serial.println("fob: day off; skipping the scheduled action");
+    } else if (sched.skipNext) {
+      sched.skipNext = false;
+      storeSched(sched);
+      char line[100];
+      snprintf(line, sizeof line, "{\"m\":\"bridge\",\"t\":\"fob\",\"a\":\"%s\",\"via\":\"schedule\",\"ok\":0,\"msg\":\"skipped (skip next)\"}",
+               fob::actionName(sched.e[i].action));
+      logAction(piUp, line);
+    } else {
+      runAction(sched.e[i].action, "schedule", piUp);
+    }
+    localNow(lt);
+  }
+  return fob::secondsToNext(sched, lt);
+}
 
 // ---------- remote start over BLE ----------
 // The phone writes {"c":"remote_start","nonce":"<16-40 chars>","exp":<unix s>,
@@ -308,8 +541,8 @@ bool sigOk(const char* nonce, long long exp, const char* sigHex) {
   return diff == 0;
 }
 
-// Checks a start request. On success it's stored for truckd; the answer is
-// what the phone sees.
+// Checks a start request's signature. On success the start waits for the
+// BLE loop (pressing takes seconds; not in the BLE callback).
 const char* takeStart(const char* json, size_t len) {
   JsonDocument doc;
   if (deserializeJson(doc, json, len)) return "refused: not JSON";
@@ -330,16 +563,14 @@ const char* takeStart(const char* json, size_t len) {
   uint32_t f = fnv(nonce);
   for (uint32_t u : usedNonces)
     if (u == f) return "refused: already used";
-  if (*pending) return "busy: a start is already waiting for the Pi";
   if (nowS() - lastBleWake < 60) return "busy: wait a minute between starts";
   usedNonces[usedAt++ % 8] = f;
-  snprintf(pending, sizeof pending, "{\"m\":\"bridge\",\"t\":\"cmd\",\"c\":\"remote_start\",\"nonce\":\"%s\",\"exp\":%lld,\"sig\":\"%s\",\"via\":\"ble\"}",
-           nonce, exp, sig);
   lastBleWake = nowS();
-  return "ok: waking the Pi";
+  return "ok";
 }
 
-volatile bool bleClient = false, bleWantWake = false;
+volatile bool bleClient = false, bleWantStart = false;
+bool blePiUp = false;  // bridge mode: log to truckd at once
 NimBLECharacteristic* statusChr = nullptr;
 
 class ServerCb : public NimBLEServerCallbacks {
@@ -352,7 +583,12 @@ class CmdCb : public NimBLECharacteristicCallbacks {
     std::string v = c->getValue();
     const char* answer = takeStart(v.data(), v.size());
     Serial.printf("ble: %s\n", answer);
-    if (!strncmp(answer, "ok", 2)) bleWantWake = true;
+    // A good request answers once the fob is pressed (or the start rules
+    // refuse it), so the phone's first answer is the real one.
+    if (!strncmp(answer, "ok", 2)) {
+      bleWantStart = true;
+      return;
+    }
     statusChr->setValue(answer);
     statusChr->notify();
   }
@@ -369,7 +605,7 @@ void bleWindow() {
   NimBLECharacteristic* cmd = svc->createCharacteristic(kCmdUuid, NIMBLE_PROPERTY::WRITE);
   cmd->setCallbacks(new CmdCb());
   statusChr = svc->createCharacteristic(kStatusUuid, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-  statusChr->setValue(*pending ? "busy: a start is waiting for the Pi" : "ready");
+  statusChr->setValue(fobWired() ? "ready" : "refused: no fob is wired to the bridge");
   svc->start();
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   adv->addServiceUUID(kSvcUuid);
@@ -378,10 +614,13 @@ void bleWindow() {
   adv->start();
   uint32_t t0 = millis();
   while (millis() - t0 < BRIDGE_BLE_LISTEN_MS || (bleClient && millis() - t0 < 30000)) {
-    if (bleWantWake) {
-      bleWantWake = false;
+    if (bleWantStart) {
+      bleWantStart = false;
       delay(300);  // let the notify go out first
-      piOn(Why::Start);
+      const char* r = runAction(fob::kStart, "ble", blePiUp);
+      statusChr->setValue(r);
+      statusChr->notify();
+      delay(300);
     }
     delay(20);
   }
@@ -389,18 +628,28 @@ void bleWindow() {
 }
 
 // ---------- scan mode ----------
+// Looks for a home Wi-Fi name. In bridge mode it puts ESP-NOW's channel back.
+bool homeInRange() {
+  static const char* const homes[] = BRIDGE_HOME_SSIDS;
+  WiFi.mode(WIFI_STA);
+  int n = WiFi.scanNetworks(false, true);
+  bool found = false;
+  for (int i = 0; i < n && !found; i++)
+    for (const char* h : homes)
+      if (*h && WiFi.SSID(i) == h) found = true;
+  WiFi.scanDelete();
+  esp_wifi_set_channel(BRIDGE_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  return found;
+}
+
 void scanMode() {
-  // A start the Pi never came up for is dropped after 5 minutes.
-  if (*pending && nowS() - lastBleWake > 300) {
-    Serial.println("scan: the Pi didn't come up for the start; dropped it");
-    pending[0] = 0;
-  }
   if (bleOn()) bleWindow();
+  uint32_t nextFob = checkSchedule(false);
 
   int64_t now = nowS();
-  if (accOn()) piOn(Why::Acc);  // the key powers it anyway; hold it for the shutdown after
+  if (ignitionOn()) piOn(Why::Acc);  // the key powers it anyway; hold it for the shutdown after
   // Turned on but it never came up (no awake pin): turn it off again.
-  if (powerOn && !accOn() && now - powerOnAt > kBootTimeoutS) piOff("it didn't come up in 5 min");
+  if (powerOn && !ignitionOn() && now - powerOnAt > kBootTimeoutS) piOff("it didn't come up in 5 min");
   bool low = batteryLow();
   if (low && needSync) Serial.println("scan: reserve battery low; no sync wakes until it charges");
   uint32_t nextWifi = 0;  // seconds until the next Wi-Fi look; 0: none planned
@@ -414,15 +663,7 @@ void scanMode() {
         wakesTried = BRIDGE_MAX_WAKES - 1;
         nextScanAt = now + 3600;
       } else {
-        WiFi.mode(WIFI_STA);
-        int n = WiFi.scanNetworks(false, true);
-        static const char* const homes[] = BRIDGE_HOME_SSIDS;
-        bool found = false;
-        for (int i = 0; i < n && !found; i++)
-          for (const char* h : homes)
-            if (*h && WiFi.SSID(i) == h) found = true;
-        WiFi.scanDelete();
-        if (found) {
+        if (homeInRange()) {
           Serial.println("scan: home in range; turning the Pi on");
           wakesTried++;
           piOn(Why::Home);
@@ -449,15 +690,16 @@ void scanMode() {
 #endif
   }
   if (bleOn()) sleepNow(true, BRIDGE_BLE_EVERY_S);
+  uint32_t next = needSync ? (nextWifi ? nextWifi : 1) : 0;
+  if (nextFob && (!next || nextFob < next)) next = nextFob;
   if (powerOn) {
     // Check back when the boot timeout runs out (the awake pin wakes it sooner).
-    uint32_t left = (uint32_t)(powerOnAt + kBootTimeoutS + 1 - now);
-    if (left > kBootTimeoutS + 1) left = 1;
-    if (needSync && nextWifi && nextWifi < left) left = nextWifi;
-    sleepNow(true, left);
+    int64_t left = powerOnAt + kBootTimeoutS + 1 - now;
+    uint32_t l = left < 1 ? 1 : (uint32_t)left;
+    if (!next || l < next) next = l;
   }
-  if (needSync) sleepNow(true, nextWifi ? nextWifi : 1);
-  Serial.println("scan: nothing waiting to sync; sleeping until the Pi turns on");
+  if (next) sleepNow(true, next);
+  Serial.println("scan: nothing waiting; sleeping until the Pi turns on");
   sleepNow(false, 0);
 }
 
@@ -476,6 +718,36 @@ void handleOwn(JsonDocument& doc) {
   } else if (!strcmp(t, "need")) {
     needSync = (doc["sync"] | 1) != 0;
     if (!needSync) wakesTried = 0;
+  } else if (!strcmp(t, "fob")) {
+    // Press now, from truckd (the owner already checked there). UART only.
+    uint8_t a = fob::actionFrom(doc["a"] | "");
+    if (a == fob::kNone) sendLine("{\"m\":\"bridge\",\"t\":\"fob\",\"ok\":0,\"msg\":\"unknown action\"}");
+    else runAction(a, "app", true);
+  } else if (!strcmp(t, "sched")) {
+    // {"e":[[days,minute,"start"],...],"skip":0|1,"until":unix,"off":[yyyymmdd,...]}
+    fob::Schedule s;
+    bool ok = true;
+    for (JsonArrayConst e : doc["e"].as<JsonArrayConst>()) {
+      if (s.n == fob::kMaxEntries) {
+        ok = false;
+        break;
+      }
+      fob::Entry en = {(uint8_t)(e[0] | 0), (uint16_t)(e[1] | 9999), fob::actionFrom(e[2] | "")};
+      if (!fob::validEntry(en)) {
+        ok = false;
+        break;
+      }
+      s.e[s.n++] = en;
+    }
+    s.skipNext = (doc["skip"] | 0) != 0;
+    s.pauseUntil = doc["until"] | 0LL;
+    int k = 0;
+    for (uint32_t d : doc["off"].as<JsonArrayConst>())
+      if (k < fob::kMaxSkipDays) s.skipDays[k++] = d;
+    ok = ok && saveSched(s);
+    char out[80];
+    snprintf(out, sizeof out, "{\"m\":\"bridge\",\"t\":\"sched\",\"ok\":%d,\"n\":%d}", ok ? 1 : 0, ok ? s.n : 0);
+    sendLine(out);
   }
 }
 
@@ -484,32 +756,11 @@ void fromPi(char* line, size_t len) {
   JsonDocument doc;
   if (deserializeJson(doc, line, len)) return;
   const char* m = doc["m"] | "";
+  long long ts = doc["ts"] | 0LL;
+  if (ts > 1700000000LL) setClock(ts);
   if (!strcmp(m, "bridge")) {
     handleOwn(doc);
     return;
-  }
-  // Module-protocol frames for the fob module ("id":"fob") wait for its poll.
-  if (!strcmp(doc["id"] | "", "fob")) {
-    if (!haveFob || len > kFrameMax) return;
-    if (nFobOut == 4) {  // full: drop the oldest
-      memmove(fobOut, fobOut + 1, 3 * sizeof(FobOut));
-      nFobOut = 3;
-    }
-    memcpy(fobOut[nFobOut].data, line, len);
-    fobOut[nFobOut].len = len;
-    fobOut[nFobOut].atMs = millis();
-    nFobOut++;
-    return;
-  }
-  // truckd's clock: lets the bridge check a start's expiry while the Pi is off.
-  long long ts = doc["ts"] | 0LL;
-  if (ts > 1700000000LL) {
-    struct timeval tv = {(time_t)ts, 0};
-    int64_t was = nowS();
-    settimeofday(&tv, nullptr);
-    nextScanAt += nowS() - was;  // keep the next look the same distance away
-    if (nextLteAt) nextLteAt += nowS() - was;
-    clockSet = true;
   }
   // Remember sync state for scan mode.
   const char* t = doc["t"] | "";
@@ -554,7 +805,7 @@ void stuckAlert(const char* why) {
 void bridgeMode() {
   // The Pi is up: hold its power on, so ignition off doesn't cut it before
   // it shuts down cleanly.
-  piOn(accOn() ? Why::Acc : powerWhy == Why::None ? Why::Unknown : powerWhy);
+  piOn(ignitionOn() ? Why::Acc : powerWhy == Why::None ? Why::Unknown : powerWhy);
   uart.begin(115200, SERIAL_8N1, BRIDGE_UART_RX, BRIDGE_UART_TX);
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
@@ -581,33 +832,20 @@ void bridgeMode() {
     memcpy(p.peer_addr, kBroadcast, 6);  // broadcast can't be encrypted
   }
   esp_now_add_peer(&p);
-  haveFob = parseMac(BRIDGE_FOB_MAC, fobMac);
-  if (haveFob) {
-    esp_now_peer_info_t f = {};
-    f.channel = BRIDGE_CHANNEL;
-    f.ifidx = WIFI_IF_STA;
-    memcpy(f.peer_addr, fobMac, 6);
-    f.encrypt = encrypt;
-    if (encrypt) memcpy(f.lmk, key, 16);
-    esp_now_add_peer(&f);
-  }
   Serial.printf("bridge: MAC %s, channel %d, DASH %s\n", WiFi.macAddress().c_str(), BRIDGE_CHANNEL, haveDash ? BRIDGE_DASH_MAC : "any (broadcast)");
   char hi[96];
   snprintf(hi, sizeof hi, "{\"m\":\"bridge\",\"t\":\"hi\",\"mac\":\"%s\"}", WiFi.macAddress().c_str());
   sendLine(hi);
-  // A start that came over Bluetooth while the Pi was off.
-  if (*pending) {
-    sendLine(pending);
-    Serial.println("bridge: handed the waiting start to truckd");
-    pending[0] = 0;
-  }
+  // What the fob did while the Pi was off.
+  flushLog();
+  uint32_t lastSchedMs = 0;
 
   char line[512];
   size_t n = 0;
   uint32_t lowSince = 0;
   uint32_t upAt = millis(), accOffAt = 0, offAskedAt = 0;
   const char* offWhy = "";
-  bool hadAcc = accOn(), alerted = false;
+  bool hadAcc = ignitionOn(), alerted = false;
   for (;;) {
     while (uart.available()) {
       char c = uart.read();
@@ -631,25 +869,16 @@ void bridgeMode() {
       }
       portEXIT_CRITICAL(&mux);
       if (!got) break;
-      bool poll = false;
-      if (s.fob) {
-        JsonDocument d;
-        poll = !deserializeJson(d, s.data, s.len) && !strcmp(d["kind"] | "", "poll");
-      }
-      if (poll) {
-        // The fob module is awake for a moment: hand it what's waiting.
-        // Polls aren't passed to truckd (one every 10 s).
-        uint32_t now = millis();
-        for (int i = 0; i < nFobOut; i++)
-          if (now - fobOut[i].atMs < 30000) esp_now_send(fobMac, (const uint8_t*)fobOut[i].data, fobOut[i].len);
-        nFobOut = 0;
-        continue;
-      }
       sendLine(s.data);
+    }
+    // The schedule runs with the Pi on too (parked, syncing).
+    if (millis() - lastSchedMs > 20000) {
+      lastSchedMs = millis();
+      checkSchedule(true);
     }
     // When to ask truckd to shut down.
     uint32_t now = millis();
-    bool acc = accOn() || piIgn;
+    bool acc = ignitionOn() || piIgn;
     if (acc) {
       hadAcc = true;
       accOffAt = 0;
@@ -661,8 +890,8 @@ void bridgeMode() {
       if (hadAcc && !accOffAt) accOffAt = now | 1;
       if (batteryLow()) offWhy = "lowbatt";
       else if (accOffAt && now - accOffAt >= kAccGraceMs) offWhy = "acc";
-      // A wake the bridge made (not the key, not unknown) is done after its sync, or
-      // after BRIDGE_AWAKE_MAX_MIN.
+      // A wake the bridge made (not the key, not unknown) is done after its
+      // sync, or after BRIDGE_AWAKE_MAX_MIN.
       else if (!hadAcc && (powerWhy == Why::Home || powerWhy == Why::Lte || powerWhy == Why::Start || powerWhy == Why::Fob) &&
                ((syncEnded && (powerWhy == Why::Home || powerWhy == Why::Lte)) ||
                 now - upAt >= (uint32_t)BRIDGE_AWAKE_MAX_MIN * 60000UL))
@@ -696,14 +925,27 @@ void bridgeMode() {
 
 void setup() {
   Serial.begin(115200);
-  pinMode(BRIDGE_AWAKE_PIN, INPUT_PULLDOWN);
-#if BRIDGE_HAS_ACC
-  pinMode(BRIDGE_ACC_PIN, INPUT_PULLUP);
+#if !CONFIG_IDF_TARGET_ESP32C3
+  rtc_gpio_deinit((gpio_num_t)BRIDGE_AWAKE_PIN);  // hand the pin back from deep sleep's RTC wake
 #endif
-  // Keep what it was across deep sleep and resets (RTC memory). A reset while
-  // the Pi runs must not cut it: the awake pin says it's up.
+  pinMode(BRIDGE_AWAKE_PIN, INPUT_PULLDOWN);
+  delay(5);
+  // Keep the power as it was across deep sleep and resets (RTC memory). A
+  // reset while the Pi runs must not cut it: the awake pin says it's up.
   if (digitalRead(BRIDGE_AWAKE_PIN) == HIGH) powerOn = true;
   applyPower();
+  if (fobWired()) {
+    for (int pin : {BRIDGE_FOB_LOCK_PIN, BRIDGE_FOB_UNLOCK_PIN, BRIDGE_FOB_START_PIN}) {
+      digitalWrite(pin, LOW);
+      pinMode(pin, OUTPUT);  // low: optocoupler dark, button not pressed
+    }
+  }
+#if BRIDGE_ACC_PIN >= 0
+  pinMode(BRIDGE_ACC_PIN, INPUT_PULLUP);
+#endif
+  setenv("TZ", BRIDGE_TZ, 1);
+  tzset();
+  if (rtcChipRead()) clockSet = true;  // the DS3231 beats the ESP's own drifting clock
   delay(20);
   if (digitalRead(BRIDGE_AWAKE_PIN) == HIGH) bridgeMode();
   else scanMode();

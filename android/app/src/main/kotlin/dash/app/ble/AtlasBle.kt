@@ -23,7 +23,7 @@ import kotlinx.coroutines.withTimeout
 /**
  * Remote start over Bluetooth, with no Wi-Fi: finds the Atlas bridge, writes
  * one signed request to its command characteristic and returns the status it
- * answers ("ok: waking the Pi", "refused: ...", "busy: ...").
+ * answers ("ok: start done", "refused: ...", "busy: ...").
  *
  * The bridge listens 1.5 s every 6 s while the Pi is off, so the scan runs
  * for up to [SCAN_MS]; once connected the bridge stays up to 30 s.
