@@ -133,6 +133,21 @@ home Wi-Fi names, then `cd bridge && pio run -t upload`.
 | 4 | Witty Pi switch line (Pi header GPIO4): pulled low to wake, like its button |
 | 5V, GND | an always-on 5 V supply, not the Witty Pi output, or scan mode can't run |
 
+A classic ESP32 dev board (ESP-WROOM-32, 30 pins, "ESP-32S", CH340 USB) runs
+the same firmware: `pio run -e esp32dev -t upload`. Its pins:
+
+| ESP32 pin (board label) | To |
+| --- | --- |
+| 16 (RX2) | Pi GPIO14 (TXD, header pin 8) |
+| 17 (TX2) | Pi GPIO15 (RXD, header pin 10) |
+| 27 (D27) | the Pi's awake GPIO |
+| 25 (D25) | Witty Pi switch line |
+| VIN, GND | 5 V and ground |
+
+Its USB chip, regulator and LED draw about 10 mA even in deep sleep, about
+7 Ah a month from the truck battery. Fine while the Pi powers it; for parked
+scan mode use a C3 SuperMini.
+
 - **Pi on:** relays UART lines to ESP-NOW and back.
 - **Pi off:** if the last `sync` it relayed wasn't `synced`, it looks for a
   home Wi-Fi name every 10 minutes and wakes the Pi when it sees one. It

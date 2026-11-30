@@ -24,11 +24,20 @@
 // Wakes without a good sync before slowing to hourly looks.
 #define BRIDGE_MAX_WAKES 10
 
-// Pins (ESP32-C3 SuperMini).
+// Pins, picked by the board you build for.
+#if CONFIG_IDF_TARGET_ESP32C3
+// ESP32-C3 SuperMini.
 #define BRIDGE_UART_RX 20    // to Pi TXD (GPIO14)
 #define BRIDGE_UART_TX 21    // to Pi RXD (GPIO15)
 #define BRIDGE_AWAKE_PIN 3   // from a Pi GPIO that is high while the Pi runs (0-5 only: it wakes the C3)
 #define BRIDGE_WAKE_PIN 4    // to the Witty Pi switch line (Pi header GPIO4): pulled low to wake
+#else
+// Classic ESP32 dev board (ESP-WROOM-32, 30 pins). Labels on the board.
+#define BRIDGE_UART_RX 16    // "RX2", to Pi TXD (GPIO14)
+#define BRIDGE_UART_TX 17    // "TX2", to Pi RXD (GPIO15)
+#define BRIDGE_AWAKE_PIN 27  // "D27", from the Pi's awake GPIO (must be an RTC pin: it wakes the ESP32)
+#define BRIDGE_WAKE_PIN 25   // "D25", to the Witty Pi switch line (Pi header GPIO4): pulled low to wake
+#endif
 
 // Remote start over Bluetooth while the Pi is off (A.T.L.A.S docs/remote-start.md).
 // The 32-byte start key as 64 hex characters, the same one truckd and the

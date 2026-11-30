@@ -1,4 +1,4 @@
-// Atlas bridge (ESP32-C3). Two jobs on one small chip:
+// Atlas bridge (ESP32-C3, or a classic ESP32). Two jobs on one small chip:
 //
 // Bridge mode, while the Pi's awake pin is high: every line of JSON on the
 // UART (a dash-mod frame from truckd) goes out over ESP-NOW to DASH, and
@@ -24,6 +24,9 @@
 #include <esp_now.h>
 #include <esp_sleep.h>
 #include <esp_wifi.h>
+#if !CONFIG_IDF_TARGET_ESP32C3
+#include <driver/rtc_io.h>
+#endif
 #include <mbedtls/md.h>
 #include <Preferences.h>
 #include <sys/time.h>
@@ -136,7 +139,15 @@ void sendLine(const char* s) {
 // ---------- scan mode ----------
 void sleepNow(bool withTimer, uint32_t seconds) {
   WiFi.mode(WIFI_OFF);
+#if CONFIG_IDF_TARGET_ESP32C3
   esp_deep_sleep_enable_gpio_wakeup(1ULL << BRIDGE_AWAKE_PIN, ESP_GPIO_WAKEUP_GPIO_HIGH);
+#else
+  // Classic ESP32: wake on an RTC pin going high, pulled down while asleep
+  // so a Pi that's off (pin floating) doesn't wake it.
+  rtc_gpio_pullup_dis((gpio_num_t)BRIDGE_AWAKE_PIN);
+  rtc_gpio_pulldown_en((gpio_num_t)BRIDGE_AWAKE_PIN);
+  esp_sleep_enable_ext0_wakeup((gpio_num_t)BRIDGE_AWAKE_PIN, 1);
+#endif
   if (withTimer) esp_sleep_enable_timer_wakeup((uint64_t)seconds * 1000000ULL);
   Serial.flush();
   esp_deep_sleep_start();
@@ -529,6 +540,9 @@ void bridgeMode() {
 
 void setup() {
   Serial.begin(115200);
+#if !CONFIG_IDF_TARGET_ESP32C3
+  rtc_gpio_deinit((gpio_num_t)BRIDGE_AWAKE_PIN);  // hand the pin back from deep sleep's RTC wake
+#endif
   pinMode(BRIDGE_AWAKE_PIN, INPUT_PULLDOWN);
   pinMode(BRIDGE_WAKE_PIN, INPUT);  // released until a wake is needed
   delay(20);
