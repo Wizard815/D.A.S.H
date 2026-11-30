@@ -33,6 +33,14 @@ Endpoints the device uses: `GET /api/health` (M1, done), `GET /api/session`,
 `GET /api/approvals`, `POST /api/approvals/:id`, `POST /api/voice/transcribe`
 and `/api/voice/speak` (M6).
 
+**Small models.** The ESP32 runs no model: its answers come from FAITH's.
+To answer DASH with a small, fast model (Gemma 4 E2B/E4B on Argos), set
+`lean.channels: [hub]` in FAITH (this also covers the wall screens, which use
+the same channel). FAITH then sends a short prompt, a few tools picked for the
+question and a short memory ([FAITH docs/lean.md](https://github.com/Wizard815/F.A.I.T.H/blob/main/docs/lean.md)).
+If the DASH phone app ever runs a model on the phone itself, it follows the
+same rules: no long prompt, at most about 8 tools, a few past messages.
+
 ## Pondering Orb
 Add `pocket:<token>` to `ORB_API_TOKENS`. Read: tasks, day, chores. Write:
 complete a task. Orb's agent work is reported to Studio chats; the device shows
