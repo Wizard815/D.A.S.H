@@ -156,6 +156,7 @@ object Atlas {
         "theft" -> "Theft"
         "lowbatt" -> "Low battery"
         "tilt" -> "Tilt"
+        "power" -> "Atlas power"
         "" -> "Alert"
         else -> k.replaceFirstChar(Char::uppercase)
     }

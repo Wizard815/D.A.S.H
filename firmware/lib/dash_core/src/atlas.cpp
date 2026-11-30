@@ -423,6 +423,7 @@ const char* alertKindWords(const char* k) {
   if (!strcmp(k, "theft")) return "Theft";
   if (!strcmp(k, "lowbatt")) return "Low battery";
   if (!strcmp(k, "tilt")) return "Tilt";
+  if (!strcmp(k, "power")) return "Atlas power";
   return *k ? k : "Alert";
 }
 

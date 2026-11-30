@@ -26,7 +26,7 @@ JSON object, at most 240 bytes, `"m":"atlas"`, metric, missing means unknown.
 | `pwr` | `v`, `soc` % of the Pi's own battery, `src` the live source: `truck`, `overland` (the overland solar battery) or `reserve` | every minute |
 | `gps` | `lat`, `lon`, `kph`, `hdg` | every 5 s while moving |
 | `att` | `p` pitch in degrees (nose up +), `r` roll in degrees (leaning right +), `g` lateral g for the slip ball (+ swings it right), `w` warning 0, 2 (amber) or 3 (red). See A.T.L.A.S `docs/tilt.md`. | 10 times a second while driving |
-| `alert` | `id` (e.g. `a_123`), `k` cooler / cam / theft / lowbatt / tilt, `lvl` 1 info, 2 warning, 3 urgent (0 clears that `id`), `msg` plain words, `snap` 1 when a camera snapshot is waiting in the phone app | when it happens; again with `lvl` 0 when it's over |
+| `alert` | `id` (e.g. `a_123`), `k` cooler / cam / theft / lowbatt / tilt / power (from the bridge: the Pi didn't shut down when asked), `lvl` 1 info, 2 warning, 3 urgent (0 clears that `id`), `msg` plain words, `snap` 1 when a camera snapshot is waiting in the phone app | when it happens; again with `lvl` 0 when it's over |
 | `cmd` | `id` (the request's nonce), `what` (e.g. "start"), `ok` 0/1, `msg` plain words | after an owner command (remote start) sent over truckd's HTTP API, so every screen sees it happened |
 
 Examples:
@@ -52,6 +52,7 @@ Examples:
 | `ping` / `pong` | the bridge answers with its MAC |
 | `need` | `sync` 1 or 0: whether data is waiting. The bridge also reads every `sync` frame it relays. |
 | `hi` | the bridge says its MAC when it starts |
+| `off` | bridge to truckd: please shut down. `why` is `acc` (ignition off 60 s), `lowbatt` (reserve pack under `BRIDGE_LOWBATT_SOC`) or `done` (a wake the bridge made is over). truckd answers with `bye` and halts; the bridge cuts the 5 V buck 10 s after the awake pin drops. |
 
 ## Owner tools (not on these frames)
 

@@ -129,18 +129,47 @@ home Wi-Fi names, then `cd bridge && pio run -t upload`.
 | --- | --- |
 | 20 (RX) | Pi GPIO14 (TXD) |
 | 21 (TX) | Pi GPIO15 (RXD) |
-| 3 | the Pi's awake GPIO (high while running) |
-| 4 | Witty Pi switch line (Pi header GPIO4): pulled low to wake, like its button |
-| 5V, GND | an always-on 5 V supply, not the Witty Pi output, or scan mode can't run |
+| 3 | the Pi's awake GPIO23 (high while running) |
+| 4 | the 5 V buck's EN (`BRIDGE_POWER_PIN`): held high while the Pi should be on. The hardware ORs it with ignition. Give EN a pull-down so it stays off while the bridge resets. |
+| 10 | ignition sense (`BRIDGE_HAS_ACC 1`): a PC817 from a fused ACC wire, low with the key on |
+| 3V3, GND | the always-on 3.3 V micro buck (A.T.L.A.S docs/system-map.md, "Power: lowest draw") |
 
-- **Pi on:** relays UART lines to ESP-NOW and back.
+On a classic ESP32: awake 27, power 25, ACC 26. Older configs with
+`BRIDGE_WAKE_PIN` still build: it's used as the power pin.
+
+- **Pi on:** relays UART lines to ESP-NOW and back, and holds EN high so the
+  key going off doesn't cut the Pi.
 - **Pi off:** if the last `sync` it relayed wasn't `synced`, it looks for a
-  home Wi-Fi name every 10 minutes and wakes the Pi when it sees one. It
+  home Wi-Fi name every 10 minutes and turns the Pi on when it sees one. It
   sleeps between looks (about 10 uA) and wakes at once when the Pi turns on.
   After 10 wakes with no good sync it slows to hourly. With the Pi's LTE
-  modem, it also wakes the Pi every `BRIDGE_LTE_SYNC_EVERY_H` hours (6 by
+  modem, it also turns the Pi on every `BRIDGE_LTE_SYNC_EVERY_H` hours (6 by
   default) while data is waiting, so small things sync over LTE without home
   Wi-Fi; truckd keeps photos and videos for home.
+
+### The Pi's power
+
+The bridge is the Pi's power switch; there's no Witty Pi.
+
+| Turns the Pi on | Asks truckd to shut down (`{"m":"bridge","t":"off","why":...}` on the UART) |
+| --- | --- |
+| home Wi-Fi in range with data waiting | `acc`: 60 s after the ignition goes off (time for the last sync) |
+| the LTE light sync, every 6 h | `lowbatt`: truckd's `pwr` frames say the reserve pack is under `BRIDGE_LOWBATT_SOC` % (15) |
+| a checked Bluetooth start | `done`: a wake the bridge made, after its sync ends (`synced`, `partial`, `failed`, `off`) or `BRIDGE_AWAKE_MAX_MIN` (30) |
+| the ignition (the key powers the 5 V buck directly too) | |
+
+- truckd answers with `bye` and halts. Once the awake pin has been low for
+  10 s, the bridge drops EN. It never drops EN while the awake pin is high.
+- Ignition comes from the ACC sense pin, or, without one, from the `ign` in
+  truckd's `hi` frames. With the ignition on there's no off request; if it
+  comes back on after one, the request no longer stands.
+- Turned on and never came up (no awake pin in 5 min): EN goes off again.
+- Reserve pack low: no sync wakes until it charges. Bluetooth starts still work.
+- **Still up 45 min after an off request with the ignition off:** the bridge
+  leaves the power on and sends an alert (`k` `power`, amber) to DASH and to
+  truckd's log: "The Pi didn't shut down 45 min after being asked". Check
+  truckd's log; the bridge never cuts a running Pi.
+
 - **Remote start over Bluetooth** (with `BRIDGE_START_KEY` set): see below.
   It then wakes every 6 s and listens on Bluetooth for 1.5 s, about 5 mA on
   average instead of 10 uA (measure yours). Use a C3 board with an antenna

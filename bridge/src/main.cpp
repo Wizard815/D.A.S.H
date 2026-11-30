@@ -6,8 +6,17 @@
 //
 // Scan mode, while the Pi is off: if the last sync frame it relayed wasn't
 // "synced", it looks for a home Wi-Fi name every few minutes and, when one
-// shows up, wakes the Pi through the Witty Pi's switch line. Between looks it
-// sleeps (about 10 uA), and it wakes at once when the Pi turns on.
+// shows up, turns the Pi on. Between looks it sleeps (about 10 uA), and it
+// wakes at once when the Pi turns on.
+//
+// The Pi's power: the bridge holds BRIDGE_POWER_PIN (the 5 V buck's EN) high
+// while the Pi should be on; the hardware ORs it with ignition, so the key
+// always powers the Pi. The bridge turns the Pi on for a home sync, the LTE
+// light sync, a Bluetooth start, or ignition. On ignition off (after 60 s for
+// the last sync), low battery, or when a wake's job is done, it asks truckd
+// to shut down with {"m":"bridge","t":"off","why":"acc|lowbatt|done"} on the
+// UART. It drops EN only after the awake pin has been low for 10 s, never
+// while it's high. See A.T.L.A.S docs/system-map.md, "Power: lowest draw".
 //
 // Remote start over Bluetooth, also in scan mode: every few seconds it wakes,
 // listens on BLE, and sleeps again. A phone writes a signed start; the bridge
@@ -15,12 +24,14 @@
 // UART once the Pi is up. truckd checks it again and does the fob press and
 // the safety checks. See docs/mods/atlas.md, "Remote start over Bluetooth".
 //
-// Frames for the bridge itself use "m":"bridge": ping -> pong, and
-// {"m":"bridge","t":"need","sync":1} to say there is (or isn't) data waiting.
+// Frames for the bridge itself use "m":"bridge": ping -> pong,
+// {"m":"bridge","t":"need","sync":1} to say there is (or isn't) data waiting,
+// and the bridge's own {"m":"bridge","t":"off","why":...} to truckd.
 // truckd's "hi" frames carry "ts", which sets the bridge's clock.
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <WiFi.h>
+#include <driver/gpio.h>
 #include <esp_now.h>
 #include <esp_sleep.h>
 #include <esp_wifi.h>
@@ -55,10 +66,48 @@
 #ifndef BRIDGE_LTE_SYNC_EVERY_H
 #define BRIDGE_LTE_SYNC_EVERY_H 0
 #endif
+// The 5 V buck's EN. Older configs call it BRIDGE_WAKE_PIN (the Witty Pi
+// switch line it used to pulse); it is now held high while the Pi is on.
+#ifndef BRIDGE_POWER_PIN
+#ifdef BRIDGE_WAKE_PIN
+#define BRIDGE_POWER_PIN BRIDGE_WAKE_PIN
+#else
+#define BRIDGE_POWER_PIN 4
+#endif
+#endif
+#ifndef BRIDGE_HAS_ACC
+#define BRIDGE_HAS_ACC 0
+#endif
+#ifndef BRIDGE_ACC_PIN
+#define BRIDGE_ACC_PIN 10
+#endif
+#ifndef BRIDGE_LOWBATT_SOC
+#define BRIDGE_LOWBATT_SOC 15
+#endif
+#ifndef BRIDGE_AWAKE_MAX_MIN
+#define BRIDGE_AWAKE_MAX_MIN 30
+#endif
 
 namespace {
 constexpr size_t kFrameMax = 240;
-constexpr uint32_t kAsleepAfterMs = 5000;  // awake pin low this long: the Pi is off
+constexpr uint32_t kAsleepAfterMs = 10000;  // awake pin low this long: the Pi is off, drop EN
+constexpr uint32_t kAccGraceMs = 60000;     // after ignition off: time for the last sync
+constexpr uint32_t kStuckMs = 45UL * 60UL * 1000UL;  // asked to shut down, still up: alert, leave it on
+constexpr int64_t kBootTimeoutS = 300;      // turned on but never came up: turn it off again
+
+// Why the Pi is on (kept across sleep, for truckd's log and the off rules).
+enum class Why : uint8_t { None, Home, Lte, Start, Acc, Fob, Unknown };
+const char* whyText(Why w) {
+  switch (w) {
+    case Why::Home: return "home";
+    case Why::Lte: return "lte";
+    case Why::Start: return "start";
+    case Why::Acc: return "acc";
+    case Why::Fob: return "fob";
+    case Why::None: return "none";
+    default: return "unknown";
+  }
+}
 
 // Kept across deep sleep.
 RTC_DATA_ATTR bool needSync = true;  // first power-on: look, to be safe
@@ -70,6 +119,10 @@ RTC_DATA_ATTR char pending[232] = "";  // a checked start waiting for the Pi
 RTC_DATA_ATTR uint32_t usedNonces[8];  // fingerprints of nonces already taken
 RTC_DATA_ATTR uint8_t usedAt = 0;
 RTC_DATA_ATTR int64_t lastBleWake = -1000;
+RTC_DATA_ATTR bool powerOn = false;     // EN held high
+RTC_DATA_ATTR int64_t powerOnAt = 0;    // when it was turned on (RTC seconds)
+RTC_DATA_ATTR Why powerWhy = Why::None;
+RTC_DATA_ATTR int8_t lastSoc = -1;      // the reserve pack's charge from truckd's pwr frames; -1 unknown
 
 int64_t nowS() {
   struct timeval tv;
@@ -78,6 +131,8 @@ int64_t nowS() {
 }
 
 HardwareSerial uart(1);
+bool syncEnded = false;  // a sync frame said the sync is over (this time the Pi is up)
+bool piIgn = false;      // truckd's hi frames say the ignition is on (works without ACC sense)
 uint8_t dashMac[6];
 bool haveDash = false;
 const uint8_t kBroadcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
@@ -142,14 +197,42 @@ void sleepNow(bool withTimer, uint32_t seconds) {
   esp_deep_sleep_start();
 }
 
-void wakePi() {
-  // Like pressing the Witty Pi's button: pull the switch line low briefly.
-  pinMode(BRIDGE_WAKE_PIN, OUTPUT_OPEN_DRAIN);
-  digitalWrite(BRIDGE_WAKE_PIN, LOW);
-  delay(500);
-  digitalWrite(BRIDGE_WAKE_PIN, HIGH);
-  pinMode(BRIDGE_WAKE_PIN, INPUT);
+// Drives EN and holds the level through deep sleep (the pad keeps it while
+// the chip sleeps).
+void applyPower() {
+  gpio_hold_dis((gpio_num_t)BRIDGE_POWER_PIN);
+  pinMode(BRIDGE_POWER_PIN, OUTPUT);
+  digitalWrite(BRIDGE_POWER_PIN, powerOn ? HIGH : LOW);
+  gpio_hold_en((gpio_num_t)BRIDGE_POWER_PIN);
+  gpio_deep_sleep_hold_en();
 }
+
+void piOn(Why why) {
+  if (!powerOn) {
+    powerOnAt = nowS();
+    powerWhy = why;
+    Serial.printf("power: Pi on (%s)\n", whyText(why));
+  }
+  powerOn = true;
+  applyPower();
+}
+
+void piOff(const char* because) {
+  if (powerOn) Serial.printf("power: Pi off (%s)\n", because);
+  powerOn = false;
+  powerWhy = Why::None;
+  applyPower();
+}
+
+bool accOn() {
+#if BRIDGE_HAS_ACC
+  return digitalRead(BRIDGE_ACC_PIN) == LOW;  // PC817 pulls it low with the key on
+#else
+  return false;
+#endif
+}
+
+bool batteryLow() { return lastSoc >= 0 && lastSoc < BRIDGE_LOWBATT_SOC; }
 
 // ---------- remote start over BLE ----------
 // The phone writes {"c":"remote_start","nonce":"<16-40 chars>","exp":<unix s>,
@@ -298,7 +381,7 @@ void bleWindow() {
     if (bleWantWake) {
       bleWantWake = false;
       delay(300);  // let the notify go out first
-      wakePi();
+      piOn(Why::Start);
     }
     delay(20);
   }
@@ -315,9 +398,16 @@ void scanMode() {
   if (bleOn()) bleWindow();
 
   int64_t now = nowS();
+  if (accOn()) piOn(Why::Acc);  // the key powers it anyway; hold it for the shutdown after
+  // Turned on but it never came up (no awake pin): turn it off again.
+  if (powerOn && !accOn() && now - powerOnAt > kBootTimeoutS) piOff("it didn't come up in 5 min");
+  bool low = batteryLow();
+  if (low && needSync) Serial.println("scan: reserve battery low; no sync wakes until it charges");
   uint32_t nextWifi = 0;  // seconds until the next Wi-Fi look; 0: none planned
   if (needSync) {
-    if (now >= nextScanAt) {
+    if (powerOn || low) {
+      // On already, or saving the battery: no look now.
+    } else if (now >= nextScanAt) {
       if (wakesTried >= BRIDGE_MAX_WAKES) {
         // It woke the Pi this many times and no sync came back: look hourly.
         Serial.println("scan: many wakes without a sync; next look in an hour");
@@ -333,9 +423,9 @@ void scanMode() {
             if (*h && WiFi.SSID(i) == h) found = true;
         WiFi.scanDelete();
         if (found) {
-          Serial.println("scan: home in range; waking the Pi");
+          Serial.println("scan: home in range; turning the Pi on");
           wakesTried++;
-          wakePi();
+          piOn(Why::Home);
           // The Pi raises the awake pin when it's up, which starts bridge mode.
           // If it doesn't, try again on the next look.
         } else {
@@ -349,14 +439,23 @@ void scanMode() {
     // The Pi has its own LTE: every few hours it may sync without home.
     if (nextLteAt == 0) nextLteAt = now + (int64_t)BRIDGE_LTE_SYNC_EVERY_H * 3600;
     if (now >= nextLteAt) {
-      Serial.println("scan: LTE sync time; waking the Pi");
       nextLteAt = now + (int64_t)BRIDGE_LTE_SYNC_EVERY_H * 3600;
-      wakePi();
+      if (!powerOn && !low) {
+        Serial.println("scan: LTE sync time; turning the Pi on");
+        piOn(Why::Lte);
+      }
     }
     if ((uint32_t)(nextLteAt - now) < nextWifi) nextWifi = (uint32_t)(nextLteAt - now);
 #endif
   }
   if (bleOn()) sleepNow(true, BRIDGE_BLE_EVERY_S);
+  if (powerOn) {
+    // Check back when the boot timeout runs out (the awake pin wakes it sooner).
+    uint32_t left = (uint32_t)(powerOnAt + kBootTimeoutS + 1 - now);
+    if (left > kBootTimeoutS + 1) left = 1;
+    if (needSync && nextWifi && nextWifi < left) left = nextWifi;
+    sleepNow(true, left);
+  }
   if (needSync) sleepNow(true, nextWifi ? nextWifi : 1);
   Serial.println("scan: nothing waiting to sync; sleeping until the Pi turns on");
   sleepNow(false, 0);
@@ -413,15 +512,49 @@ void fromPi(char* line, size_t len) {
     clockSet = true;
   }
   // Remember sync state for scan mode.
-  if (!strcmp(doc["t"] | "", "sync")) {
-    needSync = strcmp(doc["st"] | "", "synced") != 0;
+  const char* t = doc["t"] | "";
+  if (!strcmp(t, "sync")) {
+    const char* st = doc["st"] | "";
+    needSync = strcmp(st, "synced") != 0;
     if (!needSync) wakesTried = 0;
+    // A sync wake's job is over once a sync ends one way or another.
+    if (!strcmp(st, "synced") || !strcmp(st, "partial") || !strcmp(st, "failed") || !strcmp(st, "off")) syncEnded = true;
+  }
+  if (!strcmp(t, "hi")) piIgn = (doc["ign"] | 0) != 0;
+  if (!strcmp(t, "pwr")) {
+    JsonVariantConst soc = doc["soc"];
+    if (soc.is<float>() || soc.is<int>()) {
+      float v = soc.as<float>();
+      lastSoc = v < 0 ? 0 : v > 100 ? 100 : (int8_t)v;
+    }
   }
   if (len > kFrameMax) return;  // too big for ESP-NOW; truckd keeps frames under 240
   esp_now_send(haveDash ? dashMac : kBroadcast, (const uint8_t*)line, len);
 }
 
+void askOff(const char* why) {
+  char out[64];
+  snprintf(out, sizeof out, "{\"m\":\"bridge\",\"t\":\"off\",\"why\":\"%s\"}", why);
+  sendLine(out);
+  Serial.printf("power: asked truckd to shut down (%s)\n", why);
+}
+
+// To DASH (ESP-NOW) and truckd's log (UART): the Pi didn't shut down.
+void stuckAlert(const char* why) {
+  char out[200];
+  snprintf(out, sizeof out,
+           "{\"m\":\"atlas\",\"t\":\"alert\",\"id\":\"b_off\",\"k\":\"power\",\"lvl\":2,"
+           "\"msg\":\"The Pi didn't shut down 45 min after being asked (%s). Power left on\"}",
+           why);
+  sendLine(out);
+  esp_now_send(haveDash ? dashMac : kBroadcast, (const uint8_t*)out, strlen(out));
+  Serial.println("power: the Pi is still up 45 min after the off request; leaving it on");
+}
+
 void bridgeMode() {
+  // The Pi is up: hold its power on, so ignition off doesn't cut it before
+  // it shuts down cleanly.
+  piOn(accOn() ? Why::Acc : powerWhy == Why::None ? Why::Unknown : powerWhy);
   uart.begin(115200, SERIAL_8N1, BRIDGE_UART_RX, BRIDGE_UART_TX);
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
@@ -472,6 +605,9 @@ void bridgeMode() {
   char line[512];
   size_t n = 0;
   uint32_t lowSince = 0;
+  uint32_t upAt = millis(), accOffAt = 0, offAskedAt = 0;
+  const char* offWhy = "";
+  bool hadAcc = accOn(), alerted = false;
   for (;;) {
     while (uart.available()) {
       char c = uart.read();
@@ -511,11 +647,42 @@ void bridgeMode() {
       }
       sendLine(s.data);
     }
-    // The Pi turned off: switch to scan mode.
+    // When to ask truckd to shut down.
+    uint32_t now = millis();
+    bool acc = accOn() || piIgn;
+    if (acc) {
+      hadAcc = true;
+      accOffAt = 0;
+      if (offAskedAt) Serial.println("power: ignition on again; the off request no longer stands");
+      offAskedAt = 0;
+      alerted = false;
+      powerWhy = Why::Acc;
+    } else if (!offAskedAt) {
+      if (hadAcc && !accOffAt) accOffAt = now | 1;
+      if (batteryLow()) offWhy = "lowbatt";
+      else if (accOffAt && now - accOffAt >= kAccGraceMs) offWhy = "acc";
+      // A wake the bridge made (not the key, not unknown) is done after its sync, or
+      // after BRIDGE_AWAKE_MAX_MIN.
+      else if (!hadAcc && (powerWhy == Why::Home || powerWhy == Why::Lte || powerWhy == Why::Start || powerWhy == Why::Fob) &&
+               ((syncEnded && (powerWhy == Why::Home || powerWhy == Why::Lte)) ||
+                now - upAt >= (uint32_t)BRIDGE_AWAKE_MAX_MIN * 60000UL))
+        offWhy = "done";
+      else offWhy = "";
+      if (*offWhy) {
+        askOff(offWhy);
+        offAskedAt = now | 1;
+      }
+    } else if (!alerted && now - offAskedAt >= kStuckMs && digitalRead(BRIDGE_AWAKE_PIN) == HIGH) {
+      // Never cut a running Pi: say so and leave it on.
+      stuckAlert(offWhy);
+      alerted = true;
+    }
+    // The Pi turned off (awake low for 10 s): drop its power, then scan mode.
     if (digitalRead(BRIDGE_AWAKE_PIN) == LOW) {
       if (!lowSince) lowSince = millis() | 1;
       if (millis() - lowSince > kAsleepAfterMs) {
         esp_now_deinit();
+        piOff("the Pi shut down");
         Serial.println("bridge: the Pi is off; scan mode");
         scanMode();
       }
@@ -530,7 +697,13 @@ void bridgeMode() {
 void setup() {
   Serial.begin(115200);
   pinMode(BRIDGE_AWAKE_PIN, INPUT_PULLDOWN);
-  pinMode(BRIDGE_WAKE_PIN, INPUT);  // released until a wake is needed
+#if BRIDGE_HAS_ACC
+  pinMode(BRIDGE_ACC_PIN, INPUT_PULLUP);
+#endif
+  // Keep what it was across deep sleep and resets (RTC memory). A reset while
+  // the Pi runs must not cut it: the awake pin says it's up.
+  if (digitalRead(BRIDGE_AWAKE_PIN) == HIGH) powerOn = true;
+  applyPower();
   delay(20);
   if (digitalRead(BRIDGE_AWAKE_PIN) == HIGH) bridgeMode();
   else scanMode();

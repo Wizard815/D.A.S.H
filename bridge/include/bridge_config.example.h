@@ -12,7 +12,8 @@
 // The truck network's channel (hostapd on the Pi is pinned to 6).
 #define BRIDGE_CHANNEL 6
 
-// Home Wi-Fi names to look for while the Pi is off. Up to 4.
+// Home Wi-Fi names to look for while the Pi is off. Up to 4. When one shows
+// up with data waiting, the bridge turns the Pi on.
 #define BRIDGE_HOME_SSIDS {"your-home-wifi"}
 
 // How often to look while parked with data waiting, in seconds.
@@ -27,8 +28,21 @@
 // Pins (ESP32-C3 SuperMini).
 #define BRIDGE_UART_RX 20    // to Pi TXD (GPIO14)
 #define BRIDGE_UART_TX 21    // to Pi RXD (GPIO15)
-#define BRIDGE_AWAKE_PIN 3   // from a Pi GPIO that is high while the Pi runs (0-5 only: it wakes the C3)
-#define BRIDGE_WAKE_PIN 4    // to the Witty Pi switch line (Pi header GPIO4): pulled low to wake
+#define BRIDGE_AWAKE_PIN 3   // from Pi GPIO23, high while the Pi runs (0-5 only: it wakes the C3)
+#define BRIDGE_POWER_PIN 4   // the 5 V buck's EN: held high while the Pi should be on (ORed with ignition)
+// Classic ESP32 instead of a C3: awake 27, power 25, ACC 26.
+
+// Ignition sense: a PC817 from a fused ACC wire pulls this pin low with the
+// key on (A.T.L.A.S modules/fob). 0: nothing wired; the bridge then goes by
+// the "ign" in truckd's hi frames while the Pi is up.
+#define BRIDGE_HAS_ACC 0
+#define BRIDGE_ACC_PIN 10
+// Ask truckd to shut down when its pwr frames say the reserve pack is under
+// this %, and make no sync wakes until it charges. 0: off.
+#define BRIDGE_LOWBATT_SOC 15
+// A wake the bridge made (home sync, LTE sync, Bluetooth start) asks truckd
+// to shut down after its sync ends, or after this many minutes at most.
+#define BRIDGE_AWAKE_MAX_MIN 30
 
 // Remote start over Bluetooth while the Pi is off (A.T.L.A.S docs/remote-start.md).
 // The 32-byte start key as 64 hex characters, the same one truckd and the

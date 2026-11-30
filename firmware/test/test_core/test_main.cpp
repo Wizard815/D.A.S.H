@@ -672,6 +672,7 @@ void test_atlas_attitude() {
   rollWords(-4, b, sizeof b);
   TEST_ASSERT_EQUAL_STRING("Leaning left 4", b);
   TEST_ASSERT_EQUAL_STRING("Tilt", alertKindWords("tilt"));
+  TEST_ASSERT_EQUAL_STRING("Atlas power", alertKindWords("power"));
   TEST_ASSERT_EQUAL(0, slipOffset(0, 60));
   TEST_ASSERT_EQUAL(20, slipOffset(0.1f, 60));
   TEST_ASSERT_EQUAL(-60, slipOffset(-0.9f, 60));
