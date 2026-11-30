@@ -14,6 +14,7 @@ AtlasObd::AtlasObd()
 AtlasWeather::AtlasWeather() : c(NAN), rh(NAN), hpa(NAN), hi(NAN), lo(NAN) {}
 AtlasPower::AtlasPower() : volts(NAN), soc(NAN) {}
 AtlasGps::AtlasGps() : kph(NAN), hdg(NAN) {}
+AtlasAttitude::AtlasAttitude() : pitch(NAN), roll(NAN), latG(NAN) {}
 
 namespace {
 float num(JsonVariantConst v) { return v.is<float>() || v.is<int>() ? v.as<float>() : NAN; }
@@ -135,6 +136,19 @@ AtlasFrame AtlasState::apply(const char* json, size_t len, uint32_t now) {
       alertAtMs = now;
       if (fresh) alertSeen = false;  // a repeat of the same alert doesn't buzz again
     }
+  } else if (!strcmp(t, "att")) {
+    f = AtlasFrame::Att;
+    float p = num(doc["p"]), r = num(doc["r"]);
+    if (!isnan(p) && !isnan(r)) {
+      att.pitch = p;
+      att.roll = r;
+      att.latG = num(doc["g"]);
+      int w = doc["w"] | 0;
+      att.warn = w >= 3 ? 3 : w >= 2 ? 2 : 0;
+      att.atMs = now;
+      att.have = true;
+      att.rev++;
+    }
   } else if (!strcmp(t, "gps")) {
     f = AtlasFrame::Gps;
     JsonVariantConst la = doc["lat"], lo = doc["lon"];
@@ -153,11 +167,14 @@ AtlasFrame AtlasState::apply(const char* json, size_t len, uint32_t now) {
     clockAtMs = now;
   }
   // Any frame but bye means it's awake again.
+  bool wasAsleep = asleep;
   asleep = f == AtlasFrame::Bye;
   if (!asleep) byeWhy[0] = 0;
   heard = true;
   lastMs = now;
-  rev++;
+  // att comes 10 times a second: it has its own rev so the other pages
+  // don't redraw for it.
+  if (f != AtlasFrame::Att || wasAsleep) rev++;
   return f;
 }
 
@@ -405,7 +422,57 @@ const char* alertKindWords(const char* k) {
   if (!strcmp(k, "cam")) return "Camera";
   if (!strcmp(k, "theft")) return "Theft";
   if (!strcmp(k, "lowbatt")) return "Low battery";
+  if (!strcmp(k, "tilt")) return "Tilt";
   return *k ? k : "Alert";
+}
+
+bool attLive(const AtlasAttitude& a, uint32_t now) { return a.have && now - a.atMs <= kAttStaleMs; }
+
+void pitchWords(float p, char* buf, size_t n) {
+  int d = (int)lroundf(fabsf(p));
+  if (isnan(p)) snprintf(buf, n, "--");
+  else if (d == 0) snprintf(buf, n, "Level");
+  else snprintf(buf, n, "Nose %s %d", p > 0 ? "up" : "down", d);
+}
+
+void rollWords(float r, char* buf, size_t n) {
+  int d = (int)lroundf(fabsf(r));
+  if (isnan(r)) snprintf(buf, n, "--");
+  else if (d == 0) snprintf(buf, n, "Level");
+  else snprintf(buf, n, "Leaning %s %d", r > 0 ? "right" : "left", d);
+}
+
+void attGroundSpan(int dy, int half, float pitch, float roll, float k, int* x0, int* x1) {
+  // A point (dx, dy) is ground when dx*sin(roll) + dy*cos(roll) > pitch*k.
+  if (isnan(pitch)) pitch = 0;
+  if (isnan(roll)) roll = 0;
+  if (roll > 80) roll = 80;
+  if (roll < -80) roll = -80;
+  float a = roll * (float)M_PI / 180.0f, s = sinf(a), c = cosf(a);
+  float t = pitch * k - dy * c;
+  *x0 = -half;
+  *x1 = half;
+  if (fabsf(s) < 1e-4f) {
+    if (!(0 > t)) *x0 = half + 1;  // the whole row is sky
+    return;
+  }
+  float b = t / s;
+  if (s > 0) {
+    int v = (int)floorf(b) + 1;  // dx > b
+    *x0 = v < -half ? -half : v;
+  } else {
+    int v = (int)ceilf(b) - 1;  // dx < b
+    *x1 = v > half ? half : v;
+  }
+  if (*x0 > half || *x1 < -half) *x0 = half + 1, *x1 = half;
+}
+
+int slipOffset(float g, int travel) {
+  if (isnan(g)) return 0;
+  float v = g / 0.3f;
+  if (v > 1) v = 1;
+  if (v < -1) v = -1;
+  return (int)lroundf(v * travel);
 }
 
 }  // namespace dash

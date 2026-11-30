@@ -63,6 +63,9 @@ interface AtlasOwner {
 
     /** Send one command. The same nonce is reused if it is retried another way. */
     fun fobCommand(cmd: FobCommand, nonce: String, exp: Long): ApiResult<String>
+
+    /** Level here: truckd zeroes the tilt sensor's mount offset. Only when parked on flat ground. */
+    fun levelTilt(): ApiResult<String>
 }
 
 /** T.I.T.A.N's read-only board. */
@@ -109,7 +112,15 @@ class Truckd(host: String, private val ownerToken: String, private val http: Htt
         if (r.code != 200 && r.code != 202) return ApiResult.Err(errorWords(r, "truckd"), r.code)
         return ApiResult.Ok("${cmd.words} sent. Waiting for the fob module...", Path.LOCAL)
     }
+
+    override fun levelTilt(): ApiResult<String> {
+        val r = http.send("POST", "$base/api/tilt/level", ownerToken, "{}")
+        if (r.code != 200 && r.code != 204) return ApiResult.Err(errorWords(r, "truckd"), r.code)
+        return ApiResult.Ok(LEVEL_DONE, Path.LOCAL)
+    }
 }
+
+const val LEVEL_DONE = "Levelled: the truck's position now reads as flat"
 
 /** T.I.T.A.N's GET <url>/api/glance with the glance token. */
 class TitanHttp(url: String, private val token: String, private val http: Http) : TitanBoard {
@@ -136,6 +147,8 @@ class FallbackAtlas(private val local: AtlasOwner?, private val gateway: AtlasOw
     override fun fobStatus() = first({ it.fobStatus() })
 
     override fun fobCommand(cmd: FobCommand, nonce: String, exp: Long) = first({ it.fobCommand(cmd, nonce, exp) })
+
+    override fun levelTilt() = first({ it.levelTilt() })
 
     private fun <T> first(call: (AtlasOwner) -> ApiResult<T>): ApiResult<T> = fallback(local, gateway, call, "Set the truckd host and owner token, or a gateway, in Settings")
 }

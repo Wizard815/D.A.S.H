@@ -7,6 +7,7 @@
 // Protocol: docs/mods/atlas-protocol.md. Setup: docs/mods/atlas.md.
 #pragma once
 #include <PubSubClient.h>
+#include <TFT_eSPI.h>
 #include <WiFiClient.h>
 
 #include "atlas.h"
@@ -39,7 +40,7 @@ class AtlasMod : public dash::Mod, public dash::ModView {
   bool dirty(uint32_t nowMs) override;
   void draw(uint32_t nowMs, bool full) override;
   void tap(int x, int y, uint32_t nowMs) override;
-  void closed() override { open_ = false; }
+  void closed() override;
 
   const dash::AtlasState& data() const { return st_; }
 
@@ -64,6 +65,13 @@ class AtlasMod : public dash::Mod, public dash::ModView {
   void fobCommand(const char* c, uint32_t now);
   void fobPause(const char* body, uint32_t now);
   void drawFob(uint32_t now);
+  // Tilt page: the attitude ball from att frames (10 Hz while driving).
+  void drawTilt(uint32_t now, bool full);
+  void drawTiltBall(bool live);
+  void drawTiltSides(bool live);
+  void drawTiltStatus(uint32_t now);
+  void freeTilt();
+  void levelHere(uint32_t now);
   // QR screen (the QR button in the header): join the truck Wi-Fi, then a
   // tap for the Truck Share's address.
   void drawQr();
@@ -93,5 +101,10 @@ class AtlasMod : public dash::Mod, public dash::ModView {
   char fobMsg_[64] = "";
   uint8_t qr_ = 0;  // 0 off, 1 truck Wi-Fi, 2 Truck Share address
   bool qrDrawn_ = false;
-  uint32_t lastSum_ = 0;  // last summary handed to the phone reports
+  uint32_t lastSum_ = 0;
+  // Tilt page
+  TFT_eSprite* ball_ = nullptr;  // 4-bit, only while the Tilt page is open
+  uint32_t drawnAttRev_ = UINT32_MAX, attDrawnMs_ = 0, levelArm_ = 0, lastAttBle_ = 0;
+  bool drawnAttLive_ = false;
+  char tiltMsg_[64] = "";  // last summary handed to the phone reports
 };

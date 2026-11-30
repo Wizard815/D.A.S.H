@@ -124,11 +124,38 @@ object Atlas {
         else -> st
     }
 
+    /** How the truck is sitting, from the latest att frame (DASH passes it on once a second). */
+    data class Tilt(val pitch: Double, val roll: Double, val latG: Double?, val warn: Int, val live: Boolean) {
+        val pitchWords: String get() = degWords(pitch, "Nose up", "Nose down")
+        val rollWords: String get() = degWords(roll, "Leaning right", "Leaning left")
+        val warnWords: String get() = when {
+            !live -> "Not driving: last reading"
+            warn >= 3 -> "Danger: near tipping"
+            warn >= 2 -> "Near the limit"
+            else -> ""
+        }
+    }
+
+    /** Null until an att frame is heard. Live while one came in the last 5 s. */
+    fun tilt(r: Reports, nowMs: Long): Tilt? {
+        val f = r.frame("atlas", "att") ?: return null
+        val p = f.num("p") ?: return null
+        val ro = f.num("r") ?: return null
+        val at = r.frameAtMs["atlas/att"] ?: 0L
+        return Tilt(p, ro, f.num("g"), (f.long("w") ?: 0L).toInt(), nowMs - at <= 5_000)
+    }
+
+    private fun degWords(v: Double, pos: String, neg: String): String {
+        val d = Math.round(Math.abs(v))
+        return if (d == 0L) "Level" else "${if (v > 0) pos else neg} $d°"
+    }
+
     fun alertKindWords(k: String): String = when (k) {
         "cooler" -> "Cooler"
         "cam" -> "Camp cam"
         "theft" -> "Theft"
         "lowbatt" -> "Low battery"
+        "tilt" -> "Tilt"
         "" -> "Alert"
         else -> k.replaceFirstChar(Char::uppercase)
     }

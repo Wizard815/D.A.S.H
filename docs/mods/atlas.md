@@ -39,7 +39,33 @@ ESP-NOW only, or Wi-Fi only.
 The Atlas tab has three pages: **Gauges** (coolant, oil, transmission, intake,
 battery, fuel, MPG now and trip, range), **Codes** (check-engine light, each
 code with words, "Stop soon" on overheating, misfire and oil pressure), **Trip**
-(sync, weather, the Pi's battery and mode, position).
+(sync, weather, the Pi's battery and mode, position), **Fob** and **Tilt**.
+
+### Tilt page
+
+An attitude ball, like an aircraft's, from truckd's `att` frames (10 times a
+second while driving; it needs the IMU in A.T.L.A.S `docs/tilt.md`):
+
+- The horizon tilts with the roll and moves with the pitch. Lines every 10°.
+- The gold mark in the middle is the truck. The pointer at the top turns with
+  the horizon against the marks at 10°, 20° and 30°.
+- Pitch and roll in whole degrees either side, with words (nose up, right).
+- The slip ball under it swings out in a turn (full scale 0.3 g).
+- The ring turns amber near the limit and red past it, and the line under the
+  ball says so in words. Red also comes as a `tilt` alert: red light and three
+  long buzzes until you open Atlas.
+- **Level here** (tap twice) zeroes the sensor's mount offset through truckd
+  (`POST /api/tilt/level`, owner token). Only do it parked on flat ground: on a
+  slope every reading after is off by that slope. The phone app has it too.
+
+What goes wrong:
+
+- "Tilt shows while driving. Not heard yet.": truckd sends `att` only while
+  driving, or the IMU isn't fitted.
+- "Not driving: last reading ...": nothing for 2 s. The ball greys out.
+- "Not enough memory to draw the ball": the ball needs about 13 KB while the
+  page is open. It's freed when you leave the page.
+- DASH passes `att` to the phone over Bluetooth once a second, not 10 times.
 
 ### QR button
 

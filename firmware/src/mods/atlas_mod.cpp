@@ -19,8 +19,9 @@ using namespace gfx;
 namespace {
 const char* const kUnits[] = {"US", "Metric"};
 const char* const kLinks[] = {"Auto", "ESP-NOW", "Wi-Fi"};
-const char* const kPages[] = {"Gauges", "Codes", "Trip", "Fob"};
-constexpr int kNPages = 4;
+const char* const kPages[] = {"Gauges", "Codes", "Trip", "Fob", "Tilt"};
+constexpr int kNPages = 5;
+constexpr int kTiltPage = 4;
 constexpr char kTopicSub[] = "dash/v1/atlas/#";
 constexpr char kTopicOut[] = "dash/v1/atlas/dash";
 constexpr uint32_t kReqEveryMs = 60000;  // ask again while nothing is heard
@@ -31,6 +32,16 @@ constexpr uint32_t kFobEveryMs = 30000;
 // The QR button sits right of the "Atlas" heading.
 constexpr int kQrBtnX = 96, kQrBtnY = kTop + 2, kQrBtnW = 56, kQrBtnH = 44;
 constexpr int kQrSide = 220, kQrY = kTop + 52;
+// Tilt page: the ball (with its warning ring) in a 4-bit sprite, numbers
+// either side, the slip ball under it, then a status line and Level here.
+constexpr int kBallSide = 164, kBallHalf = kBallSide / 2, kDisc = 72, kRingIn = 75, kRingOut = 81;
+constexpr int kBallX = (W - kBallSide) / 2, kBallY = kBodyY + 2;
+constexpr float kPxPerDeg = 2.0f;  // the disc shows about +-36 degrees of pitch
+constexpr int kSlipY = kBallY + kBallSide + 6, kSlipW = 180, kSlipH = 22, kSlipTravel = (kSlipW - kSlipH) / 2;
+constexpr int kTiltMsgY = kSlipY + kSlipH + 8;
+constexpr uint32_t kAttDrawMs = 100;
+// Palette indexes in the ball sprite.
+enum : uint8_t { P_BG, P_SKY, P_GROUND, P_LINE, P_MARK, P_RING, P_AMBER, P_RED, P_DIMSKY, P_DIMGROUND };
 }  // namespace
 
 AtlasMod* AtlasMod::self_ = nullptr;
@@ -126,6 +137,10 @@ void AtlasMod::onFrame(const char* json, size_t len, dash::Via via, uint32_t now
     hw::alert(dash::alertSignal(st_.alertLvl && !st_.alertSeen ? st_.alertLvl : 0));
   }
   if (f == dash::AtlasFrame::Alert) ble_reports::atlasAlert(json, len, st_);  // to the phone at once
+  if (f == dash::AtlasFrame::Att && len <= dash::kFrameMax && now - lastAttBle_ >= 1000) {
+    lastAttBle_ = now;  // tilt to the phone once a second (it comes 10 times)
+    ble_reports::frame(json, len);
+  }
   if (f != dash::AtlasFrame::Bad) lastVia_ = via;
 }
 
@@ -179,8 +194,22 @@ void AtlasMod::opened() {
   request(millis());
 }
 
+void AtlasMod::closed() {
+  open_ = false;
+  freeTilt();
+}
+
 bool AtlasMod::dirty(uint32_t now) {
   if (qr_) return !qrDrawn_;
+  if (page_ == kTiltPage && now - attDrawnMs_ >= kAttDrawMs &&
+      (st_.att.rev != drawnAttRev_ || dash::attLive(st_.att, now) != drawnAttLive_))
+    return true;
+  if (levelArm_ && (int32_t)(now - levelArm_) >= 0) {  // the Level here confirm ran out
+    levelArm_ = 0;
+    tiltMsg_[0] = 0;
+    drawnAttRev_ = UINT32_MAX;
+    return true;
+  }
   bool live = dash::atlasLive(st_, now);
   if (st_.rev != drawnRev_ || live != drawnLive_) return true;
   if (page_ == 3 && fobRev_ != drawnFobRev_) return true;
@@ -383,6 +412,10 @@ void AtlasMod::draw(uint32_t now, bool full) {
   }
   bool live = dash::atlasLive(st_, now);
   bool dataChanged = full || st_.rev != drawnRev_ || live != drawnLive_ || (page_ == 3 && fobRev_ != drawnFobRev_);
+  if (page_ == kTiltPage && !dataChanged && now - drawnTick_ < 5000) {
+    drawTilt(now, false);  // just the ball, 10 times a second at most
+    return;
+  }
   drawnTick_ = now;
   drawHeader(now);
   if (full) segments(kPages, kNPages, page_, kTop + 50);
@@ -392,7 +425,8 @@ void AtlasMod::draw(uint32_t now, bool full) {
   if (page_ == 0) drawGauges(now, full);
   else if (page_ == 1) drawCodes(now);
   else if (page_ == 2) drawTrip(now);
-  else drawFob(now);
+  else if (page_ == 3) drawFob(now);
+  else drawTilt(now, true);
 }
 
 void AtlasMod::tap(int x, int y, uint32_t now) {
@@ -416,11 +450,29 @@ void AtlasMod::tap(int x, int y, uint32_t now) {
   if (y >= kTop + 50 && y < kTop + 94) {
     page_ = segmentAt(x, kNPages);
     if (page_ == 3) fobNext_ = now;  // fetch on the next loop
+    if (page_ != kTiltPage) freeTilt();
+    levelArm_ = 0;
+    tiltMsg_[0] = 0;
     codePage_ = 0;
     segments(kPages, kNPages, page_, kTop + 50);
     drawnRev_ = UINT32_MAX;
     tft.fillRect(0, kBodyY, W, kBottom - kBodyY, BG);
     draw(now, true);
+    return;
+  }
+  if (page_ == kTiltPage) {
+    if (y >= kNavY && fobReachable()) {
+      // Level here needs a second tap within 5 s: it changes every reading after.
+      if (levelArm_ && (int32_t)(now - levelArm_) < 0) {
+        levelArm_ = 0;
+        levelHere(now);
+      } else {
+        levelArm_ = now + 5000;
+        snprintf(tiltMsg_, sizeof tiltMsg_, "Parked on flat ground? Tap again");
+      }
+      drawnAttRev_ = UINT32_MAX;
+      drawTilt(now, true);
+    }
     return;
   }
   if (page_ == 3) {
@@ -452,6 +504,194 @@ void AtlasMod::tap(int x, int y, uint32_t now) {
     codePage_++;
     drawCodes(now);
   }
+}
+
+// ---------- Tilt page ----------
+void AtlasMod::freeTilt() {
+  if (!ball_) return;
+  ball_->deleteSprite();
+  delete ball_;
+  ball_ = nullptr;
+}
+
+void AtlasMod::drawTilt(uint32_t now, bool full) {
+  bool live = dash::attLive(st_.att, now);
+  bool attChanged = st_.att.rev != drawnAttRev_ || live != drawnAttLive_;
+  attDrawnMs_ = now;
+  if (full) {
+    tft.fillRect(0, kBodyY, W, kBottom - kBodyY, BG);
+    bool reach = fobReachable();
+    navButton(levelArm_ ? "Tap to level" : "Level here", 12, W - 24, levelArm_ != 0);
+    if (!reach) {
+      // Shown greyed by the words under it, not colour alone.
+      tft.fillRect(12, kNavY, W - 24, kNavH, BG);
+      wrap(*DASH_ATLAS_OWNER_TOKEN ? "Level here works on the truck Wi-Fi." : "Level here needs the owner token (DASH_ATLAS_OWNER_TOKEN).", 16, kNavY + 8, W - 32,
+           2, MUTED, BG, 2);
+    }
+  }
+  if (!full && !attChanged) return;
+  drawnAttRev_ = st_.att.rev;
+  drawnAttLive_ = live;
+  drawTiltBall(live);
+  drawTiltSides(live);
+  // The slip ball in its tube.
+  int tx = (W - kSlipW) / 2;
+  tft.fillRoundRect(tx, kSlipY, kSlipW, kSlipH, kSlipH / 2, CARD);
+  tft.drawFastVLine(W / 2 - kSlipH / 2 - 2, kSlipY, kSlipH, MUTED);
+  tft.drawFastVLine(W / 2 + kSlipH / 2 + 2, kSlipY, kSlipH, MUTED);
+  if (st_.att.have) {
+    int bx = W / 2 + dash::slipOffset(st_.att.latG, kSlipTravel);
+    tft.fillCircle(bx, kSlipY + kSlipH / 2, kSlipH / 2 - 2, live ? TEXT : MUTED);
+  }
+  drawTiltStatus(now);
+}
+
+void AtlasMod::drawTiltBall(bool live) {
+  if (!ball_) {
+    ball_ = new TFT_eSprite(&tft);
+    ball_->setColorDepth(4);
+    if (!ball_->createSprite(kBallSide, kBallSide)) {  // no room: words only
+      delete ball_;
+      ball_ = nullptr;
+      tft.fillRect(kBallX, kBallY, kBallSide, kBallSide, BG);
+      wrap("Not enough memory to draw the ball right now.", kBallX, kBallY + 60, kBallSide, 2, MUTED, BG, 3);
+      return;
+    }
+    uint16_t pal[16] = {};
+    pal[P_BG] = BG;
+    pal[P_SKY] = tft.color565(46, 110, 170);
+    pal[P_GROUND] = tft.color565(120, 78, 40);
+    pal[P_LINE] = TFT_WHITE;
+    pal[P_MARK] = GOLD;
+    pal[P_RING] = CARD;
+    pal[P_AMBER] = tft.color565(255, 160, 0);
+    pal[P_RED] = BAD;
+    pal[P_DIMSKY] = tft.color565(40, 56, 72);
+    pal[P_DIMGROUND] = tft.color565(64, 52, 42);
+    ball_->createPalette(pal, 16);
+  }
+  TFT_eSprite& s = *ball_;
+  const dash::AtlasAttitude& a = st_.att;
+  float p = a.have ? a.pitch : 0, r = a.have ? a.roll : 0;
+  uint8_t sky = live ? P_SKY : P_DIMSKY, ground = live ? P_GROUND : P_DIMGROUND;
+  s.fillSprite(P_BG);
+  // The ring: amber or red near the limits (the words under the ball say so too).
+  uint8_t ring = live && a.warn >= 3 ? P_RED : live && a.warn >= 2 ? P_AMBER : P_RING;
+  s.fillCircle(kBallHalf, kBallHalf, kRingOut, ring);
+  s.fillCircle(kBallHalf, kBallHalf, kRingIn - 1, P_BG);
+  // Sky and ground, row by row inside the disc.
+  for (int dy = -kDisc; dy <= kDisc; dy++) {
+    int w = (int)sqrtf((float)(kDisc * kDisc - dy * dy));
+    int y = kBallHalf + dy;
+    s.drawFastHLine(kBallHalf - w, y, 2 * w + 1, sky);
+    int x0, x1;
+    dash::attGroundSpan(dy, kDisc, p, r, kPxPerDeg, &x0, &x1);
+    if (x0 < -w) x0 = -w;
+    if (x1 > w) x1 = w;
+    if (x0 <= x1) s.drawFastHLine(kBallHalf + x0, y, x1 - x0 + 1, ground);
+  }
+  // The horizon and pitch lines every 10 degrees, tilted with the roll.
+  float ra = r * (float)M_PI / 180.0f, cs = cosf(ra), sn = sinf(ra);
+  for (int deg = -30; deg <= 30; deg += 10) {
+    float off = (p - deg) * kPxPerDeg;  // how far below the centre this line sits
+    float len = deg == 0 ? kDisc : (deg % 20 ? 14 : 24);
+    // Along the line: (cos, -sin); its centre is off along (sin, cos).
+    float cx = kBallHalf + off * sn, cy = kBallHalf + off * cs;
+    float dx = len * cs, dy = -len * sn;
+    float d2 = (cx - kBallHalf) * (cx - kBallHalf) + (cy - kBallHalf) * (cy - kBallHalf);
+    if (deg != 0 && d2 > (kDisc - 12) * (kDisc - 12)) continue;
+    if (deg == 0) {
+      // Clip the horizon to the disc.
+      float h2 = (float)kDisc * kDisc - d2;
+      if (h2 <= 0) continue;
+      float hl = sqrtf(h2);
+      dx = hl * cs;
+      dy = -hl * sn;
+    }
+    s.drawLine((int)(cx - dx), (int)(cy - dy), (int)(cx + dx), (int)(cy + dy), P_LINE);
+    if (deg == 0) s.drawLine((int)(cx - dx), (int)(cy - dy) + 1, (int)(cx + dx), (int)(cy + dy) + 1, P_LINE);
+  }
+  // Roll marks on the ring at 0, 10, 20, 30 each way, and a pointer that
+  // turns with the horizon.
+  for (int deg = -30; deg <= 30; deg += 10) {
+    float t = deg * (float)M_PI / 180.0f;
+    float ix = kBallHalf + sinf(t) * (kRingIn - 1), iy = kBallHalf - cosf(t) * (kRingIn - 1);
+    float ox = kBallHalf + sinf(t) * kRingOut, oy = kBallHalf - cosf(t) * kRingOut;
+    s.drawLine((int)ix, (int)iy, (int)ox, (int)oy, deg ? P_LINE : P_MARK);
+  }
+  {
+    float t = -ra;  // the sky pointer tilts with the horizon
+    float tx = kBallHalf + sinf(t) * (kDisc - 2), ty = kBallHalf - cosf(t) * (kDisc - 2);
+    float bx = kBallHalf + sinf(t) * (kDisc - 14), by = kBallHalf - cosf(t) * (kDisc - 14);
+    float px = cosf(t) * 6, py = sinf(t) * 6;
+    s.fillTriangle((int)tx, (int)ty, (int)(bx - px), (int)(by - py), (int)(bx + px), (int)(by + py), P_LINE);
+  }
+  // The truck: a fixed gold mark in the middle.
+  s.fillRect(kBallHalf - 40, kBallHalf - 2, 26, 4, P_MARK);
+  s.fillRect(kBallHalf + 14, kBallHalf - 2, 26, 4, P_MARK);
+  s.fillRect(kBallHalf - 16, kBallHalf - 2, 4, 10, P_MARK);
+  s.fillRect(kBallHalf + 12, kBallHalf - 2, 4, 10, P_MARK);
+  s.fillCircle(kBallHalf, kBallHalf, 3, P_MARK);
+  s.pushSprite(kBallX, kBallY);
+}
+
+namespace {
+// A whole number of degrees, big, with a drawn degree mark (the fonts have none).
+void bigDegrees(float v, int cx, int y, uint16_t fg) {
+  char b[12];
+  if (isnan(v)) snprintf(b, sizeof b, "--");
+  else snprintf(b, sizeof b, "%d", (int)lroundf(fabsf(v)));
+  int w = tft.textWidth(b, 4);
+  tft.fillRect(cx - 38, y, 76, 28, BG);
+  text(b, cx - 4, y, 4, fg, TC_DATUM);
+  if (!isnan(v)) tft.drawCircle(cx - 4 + w / 2 + 5, y + 4, 3, fg);
+}
+}  // namespace
+
+void AtlasMod::drawTiltSides(bool live) {
+  const dash::AtlasAttitude& a = st_.att;
+  uint16_t fg = live ? TEXT : MUTED;
+  int lx = kBallX / 2, rx = W - kBallX / 2, y = kBallY + kBallHalf - 34;
+  text("PITCH", lx, y, 2, MUTED, TC_DATUM);
+  text("ROLL", rx, y, 2, MUTED, TC_DATUM);
+  bigDegrees(a.have ? a.pitch : NAN, lx, y + 20, fg);
+  bigDegrees(a.have ? a.roll : NAN, rx, y + 20, fg);
+  tft.fillRect(0, y + 50, kBallX - 2, 18, BG);
+  tft.fillRect(kBallX + kBallSide + 2, y + 50, W - kBallX - kBallSide - 2, 18, BG);
+  const char* pw = !a.have || isnan(a.pitch) || lroundf(a.pitch) == 0 ? "level" : a.pitch > 0 ? "nose up" : "nose down";
+  const char* rw = !a.have || isnan(a.roll) || lroundf(a.roll) == 0 ? "level" : a.roll > 0 ? "right" : "left";
+  text(a.have ? pw : "", lx, y + 50, 2, MUTED, TC_DATUM);
+  text(a.have ? rw : "", rx, y + 50, 2, MUTED, TC_DATUM);
+}
+
+void AtlasMod::drawTiltStatus(uint32_t now) {
+  const dash::AtlasAttitude& a = st_.att;
+  char b[72];
+  uint16_t fg = MUTED;
+  if (*tiltMsg_) {
+    snprintf(b, sizeof b, "%s", tiltMsg_);
+    fg = TEXT;
+  } else if (!a.have) {
+    snprintf(b, sizeof b, "Tilt shows while driving. Not heard yet.");
+  } else if (!dash::attLive(a, now)) {
+    char age[16];
+    dash::ageText((now - a.atMs) / 1000, age, sizeof age);
+    snprintf(b, sizeof b, "Not driving: last reading %s", age);
+  } else if (a.warn >= 2) {
+    char w1[24];
+    float worst = fabsf(a.roll) >= fabsf(a.pitch) ? a.roll : a.pitch;
+    if (worst == a.roll) dash::rollWords(a.roll, w1, sizeof w1);
+    else dash::pitchWords(a.pitch, w1, sizeof w1);
+    snprintf(b, sizeof b, "%s: %s degrees", a.warn >= 3 ? "Danger" : "Near the limit", w1);
+    fg = a.warn >= 3 ? BAD : GOLD;
+  } else {
+    snprintf(b, sizeof b, "Live");
+    fg = GOOD;
+  }
+  tft.fillRect(0, kTiltMsgY, W, 20, BG);
+  char cut[72];
+  fit(cut, sizeof cut, b, 2, W - 24);
+  text(cut, W / 2, kTiltMsgY, 2, fg, TC_DATUM);
 }
 
 // ---------- Fob page ----------
@@ -490,6 +730,14 @@ void errorWords(const String& body, int code, char* buf, size_t n) {
   else snprintf(buf, n, "truckd answered %d", code);
 }
 }  // namespace
+
+void AtlasMod::levelHere(uint32_t now) {
+  String reply;
+  int code = fobHttp("POST", "/api/tilt/level", "{}", &reply);
+  if (code == 200 || code == 204) snprintf(tiltMsg_, sizeof tiltMsg_, "Levelled: this is now flat");
+  else errorWords(reply, code, tiltMsg_, sizeof tiltMsg_);
+  (void)now;
+}
 
 void AtlasMod::fobFetch(uint32_t now) {
   fobNext_ = now + kFobEveryMs;

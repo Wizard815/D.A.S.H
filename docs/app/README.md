@@ -18,6 +18,10 @@ Code: [`android/`](../../android). Version 0.1, not yet run on a phone.
   - **Start over Bluetooth** works with no Wi-Fi: it signs a request with the
     start key and writes it to the Atlas bridge (see
     [../mods/atlas.md](../mods/atlas.md)).
+  - **Tilt**: pitch and roll in words, amber or red near the limits (DASH
+    passes the `att` frame on once a second). **Level here** asks first, then
+    calls truckd's `POST /api/tilt/level` (or the gateway's). Only do it parked
+    on flat ground.
 - **T.I.T.A.N**: `GET <url>/api/glance` with the glance token: counts, what's
   down and why, every service. Read-only.
 - **FAITH**: whether FAITH answers (`/api/health`) and a link to open it.
@@ -39,7 +43,7 @@ notification.
 | MTU | the app asks for 247; without it frames are cut to 20 bytes |
 
 Frames it reads: Atlas's (`hi`, `bye`, `obd`, `dtc`, `dtx`, `sync`, `wx`,
-`pwr`, `gps`, `alert`, `cmd`), `sum` frames (`{"m":"titan","t":"sum","s":"All 12 up"}`,
+`pwr`, `gps`, `att`, `alert`, `cmd`), `sum` frames (`{"m":"titan","t":"sum","s":"All 12 up"}`,
 where `s` is the text) and DASH's battery (`{"m":"dash","t":"bat","v":3.92,"pct":71}`).
 In other frames `s` is the sender's sequence number. `ts` is left out when
 DASH's clock isn't set.

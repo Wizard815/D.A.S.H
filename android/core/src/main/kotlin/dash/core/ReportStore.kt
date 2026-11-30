@@ -28,6 +28,8 @@ data class Reports(
     val latest: Map<String, Map<String, Frame>> = emptyMap(),
     /** When each mod was last heard (phone clock, ms). */
     val heardAtMs: Map<String, Long> = emptyMap(),
+    /** When each frame type was last heard: frameAtMs["atlas/att"]. */
+    val frameAtMs: Map<String, Long> = emptyMap(),
     /** The type of the newest frame from each mod ("bye" means asleep). */
     val lastType: Map<String, String> = emptyMap(),
     /** Open Atlas alerts by id; `lvl` 0 removes one. */
@@ -90,6 +92,7 @@ class ReportStore(private val clock: () -> Long = System::currentTimeMillis) {
             r.copy(
                 latest = r.latest + (f.m to perMod),
                 heardAtMs = r.heardAtMs + (f.m to maxOf(now, r.heardAtMs[f.m] ?: 0L)),
+                frameAtMs = r.frameAtMs + ("${f.m}/${f.t}" to now),
                 lastType = r.lastType + (f.m to f.t),
                 alerts = alerts,
                 codeWords = words,

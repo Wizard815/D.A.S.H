@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
  * - `GET  /api/v1/reports?since=<unix s>` → `{"now":..,"frames":[<dash-mod v1>...]}`
  * - `GET  /api/v1/atlas/fob`  → truckd's `GET /api/fob`, as is
  * - `POST /api/v1/atlas/fob`  `{c,nonce,exp}` → truckd's `POST /api/cmd/fob`
+ * - `POST /api/v1/atlas/tilt/level` → truckd's `POST /api/tilt/level`
  * - `GET  /api/v1/titan/glance` → T.I.T.A.N's `GET /api/glance`, as is
  *
  * Every call carries `Authorization: Bearer <gateway token>`. The gateway
@@ -41,6 +42,12 @@ class Gateway(url: String, private val token: String, private val http: Http) : 
         val r = http.send("POST", "$base/api/v1/atlas/fob", token, fobCommandBody(cmd, nonce, exp))
         if (r.code != 200 && r.code != 202) return ApiResult.Err(errorWords(r, "The gateway"), r.code)
         return ApiResult.Ok("${cmd.words} sent through the gateway. Waiting for the fob module...", Path.GATEWAY)
+    }
+
+    override fun levelTilt(): ApiResult<String> {
+        val r = http.send("POST", "$base/api/v1/atlas/tilt/level", token, "{}")
+        if (r.code != 200 && r.code != 204) return ApiResult.Err(errorWords(r, "The gateway"), r.code)
+        return ApiResult.Ok("$LEVEL_DONE (through the gateway)", Path.GATEWAY)
     }
 
     override fun glance(): ApiResult<Glance> {

@@ -60,6 +60,10 @@ class DashModel(app: Application) : AndroidViewModel(app) {
     private val _fobMsg = MutableStateFlow("")
     val fobMsg: StateFlow<String> = _fobMsg.asStateFlow()
 
+    /** The last Level here result, in words. */
+    private val _tiltMsg = MutableStateFlow("")
+    val tiltMsg: StateFlow<String> = _tiltMsg.asStateFlow()
+
     private val _faith = MutableStateFlow(FaithState())
     val faith: StateFlow<FaithState> = _faith.asStateFlow()
 
@@ -170,6 +174,18 @@ class DashModel(app: Application) : AndroidViewModel(app) {
             }
             delay(12_000) // the fob module answers within about 10 s
             refreshFob()
+        }
+    }
+
+    /** Level here: zero the tilt sensor while parked on flat ground. Confirmed in the UI first. */
+    fun levelTilt() {
+        viewModelScope.launch {
+            _tiltMsg.value = "Levelling..."
+            val r = withContext(Dispatchers.IO) { atlas().levelTilt() }
+            _tiltMsg.value = when (r) {
+                is ApiResult.Ok -> r.value
+                is ApiResult.Err -> r.words
+            }
         }
     }
 

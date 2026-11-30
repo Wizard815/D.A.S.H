@@ -33,8 +33,10 @@ fun AtlasScreen(model: DashModel, padding: PaddingValues) {
     val settings by model.settings.collectAsStateWithLifecycle()
     val fob by model.fob.collectAsStateWithLifecycle()
     val msg by model.fobMsg.collectAsStateWithLifecycle()
+    val tiltMsg by model.tiltMsg.collectAsStateWithLifecycle()
     val now = rememberNow()
     var confirm by remember { mutableStateOf<StartWay?>(null) }
+    var confirmLevel by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { model.refreshFobNow() }
 
     Screen("Atlas", padding) {
@@ -89,6 +91,28 @@ fun AtlasScreen(model: DashModel, padding: PaddingValues) {
                 cmdResult(reports)?.let { Text(it) }
             }
         }
+        item {
+            val t = Atlas.tilt(reports, now)
+            val flag = when {
+                t == null || !t.live -> ""
+                t.warn >= 3 -> "Danger"
+                t.warn >= 2 -> "Near the limit"
+                else -> ""
+            }
+            InfoCard("Tilt", flag = flag) {
+                if (t == null) Text("Not heard yet: tilt comes while driving")
+                else {
+                    Fact("Pitch", t.pitchWords)
+                    Fact("Roll", t.rollWords)
+                    t.warnWords.takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+                OutlinedButton(onClick = { confirmLevel = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Level here...")
+                }
+                Text("Only when parked on flat ground. It sets what reads as level.", style = MaterialTheme.typography.bodySmall)
+                StatusText(tiltMsg)
+            }
+        }
         val codes = Atlas.codes(reports)
         item {
             InfoCard("Codes", flag = if (codes.isNotEmpty()) "Check engine" else "") {
@@ -115,6 +139,21 @@ fun AtlasScreen(model: DashModel, padding: PaddingValues) {
                 t.forEach { Fact(it.label, it.value, it.warn) }
             }
         }
+    }
+
+    if (confirmLevel) {
+        AlertDialog(
+            onDismissRequest = { confirmLevel = false },
+            title = { Text("Level here?") },
+            text = { Text("Only do this parked on flat ground. Every tilt reading after this is measured from how the truck sits now.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLevel = false
+                    model.levelTilt()
+                }) { Text("Level") }
+            },
+            dismissButton = { TextButton(onClick = { confirmLevel = false }) { Text("Cancel") } },
+        )
     }
 
     confirm?.let { way ->

@@ -644,6 +644,65 @@ void test_atlas_alerts() {
   TEST_ASSERT_EQUAL_STRING("Cooler", alertKindWords("cooler"));
 }
 
+void test_atlas_attitude() {
+  AtlasState st;
+  const char* a = "{\"m\":\"atlas\",\"t\":\"att\",\"s\":1,\"p\":-3.2,\"r\":12.5,\"g\":0.12,\"w\":2}";
+  uint32_t rev = st.rev;
+  TEST_ASSERT_EQUAL((int)AtlasFrame::Att, (int)st.apply(a, strlen(a), 1000));
+  TEST_ASSERT_TRUE(st.att.have);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, -3.2f, st.att.pitch);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.5f, st.att.roll);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.12f, st.att.latG);
+  TEST_ASSERT_EQUAL(2, st.att.warn);
+  TEST_ASSERT_EQUAL_UINT32(1, st.att.rev);
+  TEST_ASSERT_EQUAL_UINT32(rev, st.rev);  // 10 Hz: the other pages don't redraw
+  TEST_ASSERT_TRUE(atlasLive(st, 1000));
+  TEST_ASSERT_TRUE(attLive(st.att, 2900));
+  TEST_ASSERT_FALSE(attLive(st.att, 3100));
+  const char* bad = "{\"m\":\"atlas\",\"t\":\"att\",\"s\":2,\"p\":\"x\"}";
+  st.apply(bad, strlen(bad), 1100);
+  TEST_ASSERT_EQUAL_UINT32(1, st.att.rev);  // no numbers: kept the last
+  char b[24];
+  pitchWords(-3.2f, b, sizeof b);
+  TEST_ASSERT_EQUAL_STRING("Nose down 3", b);
+  pitchWords(0.4f, b, sizeof b);
+  TEST_ASSERT_EQUAL_STRING("Level", b);
+  rollWords(12.5f, b, sizeof b);
+  TEST_ASSERT_EQUAL_STRING("Leaning right 13", b);
+  rollWords(-4, b, sizeof b);
+  TEST_ASSERT_EQUAL_STRING("Leaning left 4", b);
+  TEST_ASSERT_EQUAL_STRING("Tilt", alertKindWords("tilt"));
+  TEST_ASSERT_EQUAL(0, slipOffset(0, 60));
+  TEST_ASSERT_EQUAL(20, slipOffset(0.1f, 60));
+  TEST_ASSERT_EQUAL(-60, slipOffset(-0.9f, 60));
+}
+
+void test_attitude_ground_span() {
+  int x0, x1;
+  // Level: the bottom half is ground, the top half sky.
+  attGroundSpan(10, 80, 0, 0, 2.5f, &x0, &x1);
+  TEST_ASSERT_EQUAL(-80, x0);
+  TEST_ASSERT_EQUAL(80, x1);
+  attGroundSpan(-10, 80, 0, 0, 2.5f, &x0, &x1);
+  TEST_ASSERT_TRUE(x0 > x1);
+  // Nose up 10: the horizon drops 25 px, so 20 px below the centre is sky.
+  attGroundSpan(20, 80, 10, 0, 2.5f, &x0, &x1);
+  TEST_ASSERT_TRUE(x0 > x1);
+  attGroundSpan(30, 80, 10, 0, 2.5f, &x0, &x1);
+  TEST_ASSERT_EQUAL(-80, x0);
+  // Leaning right: the horizon's right end lifts, so on the centre row the
+  // right side is ground and the left side sky.
+  attGroundSpan(0, 80, 0, 30, 2.5f, &x0, &x1);
+  TEST_ASSERT_EQUAL(1, x0);
+  TEST_ASSERT_EQUAL(80, x1);
+  attGroundSpan(0, 80, 0, -30, 2.5f, &x0, &x1);
+  TEST_ASSERT_EQUAL(-80, x0);
+  TEST_ASSERT_EQUAL(-1, x1);
+  // A row above the tilted horizon's reach is all sky.
+  attGroundSpan(-79, 80, 0, 30, 2.5f, &x0, &x1);
+  TEST_ASSERT_TRUE(x0 > x1);
+}
+
 void test_share_password() {
   uint8_t r[10] = {0, 1, 2, 3, 4, 250, 251, 252, 253, 254};
   char p[11];
@@ -991,6 +1050,8 @@ int main() {
   RUN_TEST(test_atlas_power_source);
   RUN_TEST(test_fob_status);
   RUN_TEST(test_atlas_alerts);
+  RUN_TEST(test_atlas_attitude);
+  RUN_TEST(test_attitude_ground_span);
   RUN_TEST(test_ha_configure);
   RUN_TEST(test_ha_parse_state);
   RUN_TEST(test_ha_parse_time);

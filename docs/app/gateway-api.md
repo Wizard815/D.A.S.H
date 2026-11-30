@@ -52,6 +52,12 @@ The gateway forwards it to truckd with its own owner token and passes back
 truckd's status (`202` accepted) and body. The app sends the same nonce it
 tried locally, so truckd never runs a command twice.
 
+### `POST /api/v1/atlas/tilt/level`
+
+Level here: forwarded to truckd's `POST /api/tilt/level` with the gateway's
+owner token. `200` or `204` means done. Only useful while parked on flat
+ground, so the app asks first.
+
 ### `GET /api/v1/titan/glance`
 
 T.I.T.A.N's `GET /api/glance`, passed through as is.

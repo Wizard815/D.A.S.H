@@ -67,7 +67,19 @@ struct AtlasGps {
   AtlasGps();
 };
 
-enum class AtlasFrame : uint8_t { Bad, Hi, Bye, Obd, Dtc, Dtx, Sync, Wx, Pwr, Gps, Cmd, Alert, Other };
+// How the truck is sitting (the att frame, 10 Hz while driving). See
+// A.T.L.A.S docs/tilt.md.
+struct AtlasAttitude {
+  float pitch, roll;  // degrees; nose up +, leaning right +
+  float latG;         // lateral g for the slip ball; + swings the ball right
+  uint8_t warn = 0;   // 0, 2 (amber) or 3 (red)
+  uint32_t atMs = 0;
+  uint32_t rev = 0;   // bumps on every att frame (not AtlasState::rev: 10 Hz)
+  bool have = false;
+  AtlasAttitude();
+};
+
+enum class AtlasFrame : uint8_t { Bad, Hi, Bye, Obd, Dtc, Dtx, Sync, Wx, Pwr, Gps, Cmd, Alert, Att, Other };
 
 struct AtlasState {
   AtlasObd obd;
@@ -76,6 +88,7 @@ struct AtlasState {
   AtlasWeather wx;
   AtlasPower pwr;
   AtlasGps gps;
+  AtlasAttitude att;
   char from[16] = "";   // "truckd" or "bridge"
   char mode[10] = "";   // driving, share, sync
   bool ign = false;
@@ -156,7 +169,25 @@ struct AlertSignal {
 };
 AlertSignal alertSignal(uint8_t lvl);
 
-// "Cooler", "Camera", "Theft", "Low battery"; the raw kind otherwise.
+// Attitude: how long an att frame counts as live (frames come only while
+// driving, 10 Hz).
+constexpr uint32_t kAttStaleMs = 2000;
+bool attLive(const AtlasAttitude& a, uint32_t nowMs);
+// "Nose up 3", "Nose down 12", "Level"; "Leaning right 12", "Leaning left 4",
+// "Level". Whole degrees (the screen adds the degree mark).
+void pitchWords(float pitch, char* buf, size_t n);
+void rollWords(float roll, char* buf, size_t n);
+// The attitude ball, drawn row by row: for row dy (pixels below the ball's
+// centre, up is negative) of a ball with radius `half`, the ground part is
+// columns [*x0, *x1] relative to the centre (empty when *x0 > *x1). The
+// horizon tilts against the roll (leaning right lifts its right end) and
+// drops as the nose goes up, pxPerDeg pixels per degree.
+void attGroundSpan(int dy, int half, float pitch, float roll, float pxPerDeg, int* x0, int* x1);
+// The slip ball's offset in pixels from the middle of a tube with `travel`
+// pixels each way; full scale is 0.3 g.
+int slipOffset(float latG, int travel);
+
+// "Cooler", "Camera", "Theft", "Low battery", "Tilt"; the raw kind otherwise.
 const char* alertKindWords(const char* k);
 
 }  // namespace dash
