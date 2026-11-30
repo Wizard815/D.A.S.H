@@ -62,7 +62,8 @@ fun AtlasScreen(model: DashModel, padding: PaddingValues) {
             InfoCard("Fob") {
                 val f = fob.value
                 if (f != null) {
-                    Fact("Fob module battery", f.battery?.let { "$it%" } ?: "not known", if ((f.battery ?: 100) <= 10) "Low" else "")
+                    // Older setups had a fob module with its own battery; the fob on the bridge has none.
+                    f.battery?.let { Fact("Fob module battery", "$it%", if (it <= 10) "Low" else "") }
                     f.pauseWords.takeIf { it.isNotEmpty() }?.let { Text(it) }
                     f.lastWords(now / 1000).takeIf { it.isNotEmpty() }?.let { Text(it) }
                     f.schedule.take(3).forEach { Text(it.words, style = MaterialTheme.typography.bodySmall) }
