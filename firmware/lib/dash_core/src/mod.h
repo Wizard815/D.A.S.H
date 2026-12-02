@@ -62,7 +62,7 @@ class Mod : public Connector {
 // The compiled-in mods, in the order they were added.
 class ModList {
  public:
-  static constexpr int kMax = 8;
+  static constexpr int kMax = 12;
   bool add(Mod* m);
   int count() const { return n_; }
   Mod* at(int i) const { return (i >= 0 && i < n_) ? list_[i] : nullptr; }

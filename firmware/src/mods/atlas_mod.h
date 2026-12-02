@@ -16,6 +16,16 @@
 #include "mod.h"
 #include "view.h"
 
+// The other Atlas mods (power, lights, cams, mesh) are DASH mods of their
+// own, with their own screens and Home cards, but their frames come on the
+// Atlas link ("m":"atlas"). The Atlas mod hands each one its frame types.
+class AtlasSub {
+ public:
+  virtual ~AtlasSub() = default;
+  // True when this mod took the frame of type t.
+  virtual bool atlasFrame(const char* t, const char* json, size_t len, uint32_t nowMs) = 0;
+};
+
 class AtlasMod : public dash::Mod, public dash::ModView {
  public:
   AtlasMod();
@@ -43,6 +53,20 @@ class AtlasMod : public dash::Mod, public dash::ModView {
   void closed() override;
 
   const dash::AtlasState& data() const { return st_; }
+
+  // For the other Atlas mods.
+  static AtlasMod* get() { return self_; }
+  static void addSub(AtlasSub* s);
+  dash::Units unitsNow() const { return units(); }
+  bool live(uint32_t now) const { return dash::atlasLive(st_, now); }
+  // Asks truckd to send everything again (it answers with every frame).
+  void askAgain() { request(millis()); }
+  // truckd's owner API: on the truck Wi-Fi with the owner token.
+  bool apiReady() const { return fobReachable(); }
+  int api(const char* method, const char* path, const String& body, String* reply) { return fobHttp(method, path, body, reply); }
+  // The full URL for an API path, and the owner token, for a raw fetch (JPEG).
+  String apiUrl(const char* path) const;
+  static const char* ownerToken();
 
  private:
   enum Link : uint8_t { Auto, EspNowOnly, WifiOnly };

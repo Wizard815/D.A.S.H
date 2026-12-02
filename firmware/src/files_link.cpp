@@ -860,6 +860,7 @@ void FilesLink::drawViewer() {
       return;
     }
     uint8_t sc = dash::jpegScale(w, h, W, kImgH);
+    TJpgDec.setCallback(jpgOutCb);  // other screens (Cams, Mesh) set their own
     TJpgDec.setJpgScale(sc);
     int dw = w / sc, dh = h / sc;
     TJpgDec.drawFsJpg((W - dw) / 2, kImgY + (kImgH - dh) / 2, path, SD);
@@ -917,6 +918,7 @@ void FilesLink::videoFrame(uint32_t now) {
       uint16_t w = 0, h = 0;
       if (TJpgDec.getJpgSize(&w, &h, vbuf_ + start, end - start) == JDR_OK && w) {
         uint8_t sc = dash::jpegScale(w, h, W, kImgH);
+        TJpgDec.setCallback(jpgOutCb);
         TJpgDec.setJpgScale(sc);
         int dw = w / sc, dh = h / sc;
         TJpgDec.drawJpg((W - dw) / 2, kImgY + (kImgH - dh) / 2, vbuf_ + start, end - start);

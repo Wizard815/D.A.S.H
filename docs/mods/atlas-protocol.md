@@ -39,6 +39,30 @@ Examples:
 {"m":"atlas","t":"bye","s":45,"why":"ign_off"}
 ```
 
+## More mods
+
+For Power, Lights, Cams and Mesh ([atlas-more.md](atlas-more.md)). DASH's
+Atlas mod hands these to them.
+
+| `t` | Fields | When |
+| --- | --- | --- |
+| `power` | `src` the supply running Atlas now: `truck` (engine running only), `house` (the external battery or power station) or `reserve` (Atlas's own pack, to shut down); `run` 0/1 engine; `tv` truck volts; `hv` house volts (left out with nothing plugged in); `hsoc` house %; `hin` / `hout` house watts in (solar, charger) and out; `hh` hours left; `hn` its name (up to 16); `rv`, `rsoc` reserve; `w` 0, 2 or 3 | every 10 s and on change |
+| `lights` | `n` names (up to 8), `on` 0/1 each, `lvl` 0 to 100 each, or `null` for on/off-only channels; `lock` why a channel is held off, in words | on change |
+| `cams` | `c` list of `[id, name]`; ids are `[a-z0-9_-]` | when cameras come and go |
+| `node` | one Meshtastic node: `id`, `n` name (up to 24), `lat`, `lon`, `at` unix time of that position, `snr`, `bat` %, `hops` | when a position is heard; all known nodes after `req` |
+
+`pwr` stays as it was (the Pi's own supply line on the Atlas screen); `power`
+is the fuller picture.
+
+Over truckd's HTTP API with the owner token:
+
+| Call | Does |
+| --- | --- |
+| `POST /api/lights {"ch":0,"on":1,"lvl":100}` | sets a channel; answers with the new `lights` frame, or an error status with the reason in words |
+| `GET /api/cam/<id>.jpg?w=320` | a baseline JPEG, at most 320 x 240 and 40 KB |
+| `GET /api/maps` | `[{"name","bytes","bbox":[w,s,e,n],"z":[min,max]}]` |
+| `GET /api/maps/<name>.tar` | the pack: `maps/<z>/<x>/<y>.jpg`, 256 px tiles |
+
 ## From DASH
 
 | `t` | Meaning |

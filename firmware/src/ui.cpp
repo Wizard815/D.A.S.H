@@ -207,6 +207,24 @@ void drawHome(bool full) {
 // settings show "Settings >" under their name: tap the left of the row.
 constexpr int kDeviceBtnY = kNavY;
 int maxLinkRows() { return (kDeviceBtnY - 8 - kRowY0) / kRowH; }
+int linksPage = 0, modsPage = 0;  // lists longer than a screen show a page at a time
+int pageCount(int n, int per) { return per > 0 && n > per ? (n + per - 1) / per : 1; }
+// The bottom row: the screen's own button and, with more than one page, "More 2/3".
+void navWithMore(const char* label, int page, int pages) {
+  if (pages <= 1) {
+    if (label) navButton(label, 12, W - 24, false);
+    return;
+  }
+  char m[16];
+  snprintf(m, sizeof m, "More %d/%d", page + 1, pages);
+  if (label) {
+    int w = (W - 24 - 8) / 2;
+    navButton(label, 12, w, false);
+    navButton(m, 12 + w + 8, w, false);
+  } else {
+    navButton(m, 12, W - 24, false);
+  }
+}
 
 dash::Mod* modFor(dash::Connector* c) {
   for (int k = 0; modList && k < modList->count(); k++)
@@ -220,9 +238,11 @@ void drawLinks(bool full) {
   drawnLinksRev = links->revision();
   clearContent();
   heading("Links");
-  int rows = min(links->count(), maxLinkRows());
+  int per = maxLinkRows(), pages = pageCount(links->count(), per);
+  if (linksPage >= pages) linksPage = 0;
+  int first = linksPage * per, rows = min(links->count() - first, per);
   for (int i = 0; i < rows; i++) {
-    dash::Connector* c = links->at(i);
+    dash::Connector* c = links->at(first + i);
     dash::Mod* m = modFor(c);
     int y = kRowY0 + i * kRowH;
     dash::LinkState s = c->enabled ? c->state() : dash::LinkState::Off;
@@ -243,20 +263,26 @@ void drawLinks(bool full) {
     textOn(c->enabled ? "On" : "Off", bx + kToggleW / 2, by + kToggleH / 2, 4, c->enabled ? BG : TEXT, c->enabled ? GOLD : BG, MC_DATUM);
   }
   if (links->count() == 0) text("No links set up.", 16, kRowY0, 4, MUTED);
-  navButton("Device info", 12, W - 24, false);
+  navWithMore("Device info", linksPage, pages);
 }
 
 void tapLinks(int x, int y) {
   if (!links) return;
+  int per = maxLinkRows(), pages = pageCount(links->count(), per);
   if (y >= kDeviceBtnY) {
-    show(Screen::Device);
+    if (pages > 1 && x >= W / 2) {
+      linksPage = (linksPage + 1) % pages;
+      drawLinks(true);
+    } else {
+      show(Screen::Device);
+    }
     return;
   }
-  int rows = min(links->count(), maxLinkRows());
+  int first = linksPage * per, rows = min(links->count() - first, per);
   for (int i = 0; i < rows; i++) {
     int ry = kRowY0 + i * kRowH;
     if (y < ry || y >= ry + kRowH - 6) continue;
-    dash::Connector* c = links->at(i);
+    dash::Connector* c = links->at(first + i);
     int bx = W - 20 - kToggleW;
     // Generous hit box: the whole right part of the row.
     if (x >= bx - 12) {
@@ -318,24 +344,29 @@ void tapModSettings(int x, int y) {
 }
 
 // ---------- the Mods list (more than one mod with a screen) ----------
+constexpr int kModsPerPage = (kNavY - 6 - (kTop + 52) + kCardGap) / (kCardH + kCardGap);
 void drawMods() {
   clearContent();
   heading("Mods");
   dash::Mod* shown[dash::ModList::kMax];
   int n = modList ? modList->screens(shown, dash::ModList::kMax) : 0;
+  int pages = pageCount(n, kModsPerPage);
+  if (modsPage >= pages) modsPage = 0;
   uint32_t now = millis();
-  for (int i = 0; i < n && i < kMaxCards + 1; i++) {
-    int y = kTop + 52 + i * (kCardH + kCardGap);
+  for (int k = 0; k < kModsPerPage && modsPage * kModsPerPage + k < n; k++) {
+    dash::Mod* md = shown[modsPage * kModsPerPage + k];
+    int y = kTop + 52 + k * (kCardH + kCardGap);
     dash::HomeCard c;
-    shown[i]->homeCard(c, now);
+    md->homeCard(c, now);
     tft.fillRoundRect(12, y, W - 24, kCardH, 10, CARD);
-    textOn(shown[i]->name(), 28, y + 8, 4, TEXT, CARD);
+    textOn(md->name(), 28, y + 8, 4, TEXT, CARD);
     textOn("Open >", W - 28, y + 12, 2, MUTED, CARD, TR_DATUM);
     char line[64];
-    fit(line, sizeof line, *c.line ? c.line : shown[i]->detail(), 2, W - 56);
+    fit(line, sizeof line, *c.line ? c.line : md->detail(), 2, W - 56);
     textOn(line, 28, y + 40, 2, c.attention ? GOLD : MUTED, CARD);
   }
   if (n == 0) wrap("No mods are on. Turn one on in Links.", 16, kTop + 60, W - 32, 2, MUTED, BG, 2);
+  navWithMore(nullptr, modsPage, pages);
 }
 
 // Tells the screen being left (Files or a mod) so it can stop a video.
@@ -357,8 +388,15 @@ void openModScreen(dash::Mod* m) {
 void tapMods(int, int y) {
   dash::Mod* shown[dash::ModList::kMax];
   int n = modList ? modList->screens(shown, dash::ModList::kMax) : 0;
-  for (int i = 0; i < n; i++) {
-    int ry = kTop + 52 + i * (kCardH + kCardGap);
+  int pages = pageCount(n, kModsPerPage);
+  if (y >= kNavY && pages > 1) {
+    modsPage = (modsPage + 1) % pages;
+    drawMods();
+    return;
+  }
+  for (int k = 0; k < kModsPerPage && modsPage * kModsPerPage + k < n; k++) {
+    int i = modsPage * kModsPerPage + k;
+    int ry = kTop + 52 + k * (kCardH + kCardGap);
     if (y >= ry && y < ry + kCardH) {
       modsBack = shown[i];
       openModScreen(shown[i]);

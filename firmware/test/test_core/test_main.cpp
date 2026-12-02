@@ -7,6 +7,7 @@
 #include "connector.h"
 #include "glance.h"
 #include "atlas.h"
+#include "atlas_more.h"
 #include "share.h"
 #include "titan.h"
 #include "ha.h"
@@ -704,6 +705,108 @@ void test_attitude_ground_span() {
   TEST_ASSERT_TRUE(x0 > x1);
 }
 
+void test_atlas_power_sys() {
+  AtlasPowerSys p;
+  const char* f = "{\"m\":\"atlas\",\"t\":\"power\",\"s\":1,\"src\":\"house\",\"run\":0,\"tv\":12.4,\"hv\":12.9,\"hsoc\":82,\"hin\":45,\"hout\":18,\"hh\":31,\"hn\":\"Jackery\",\"rv\":13.2,\"rsoc\":96,\"w\":0}";
+  TEST_ASSERT_TRUE(parsePowerSys(f, strlen(f), 10, p));
+  TEST_ASSERT_TRUE(houseConnected(p));
+  char b[80];
+  bool att = true;
+  powerSummary(p, b, sizeof b, &att);
+  TEST_ASSERT_EQUAL_STRING("Jackery 82%, solar 45 W, 31 h left", b);
+  TEST_ASSERT_FALSE(att);
+  const char* r = "{\"m\":\"atlas\",\"t\":\"power\",\"src\":\"reserve\",\"rsoc\":40}";
+  TEST_ASSERT_TRUE(parsePowerSys(r, strlen(r), 20, p));
+  powerSummary(p, b, sizeof b, &att);
+  TEST_ASSERT_EQUAL_STRING("Reserve pack 40%: shutting down soon", b);
+  TEST_ASSERT_TRUE(att);
+  TEST_ASSERT_FALSE(houseConnected(p));
+  // As truckd sends it with nothing plugged in: hv 0, name from its config.
+  const char* none = "{\"m\":\"atlas\",\"t\":\"power\",\"src\":\"reserve\",\"tv\":12.1,\"hv\":0,\"hin\":0,\"hout\":0,\"hn\":\"Jackery\",\"rv\":13,\"rsoc\":90,\"w\":0}";
+  TEST_ASSERT_TRUE(parsePowerSys(none, strlen(none), 25, p));
+  TEST_ASSERT_FALSE(houseConnected(p));
+  TEST_ASSERT_EQUAL_STRING("On the truck battery (engine running)", powerSourceWords("truck"));
+  const char* other = "{\"m\":\"atlas\",\"t\":\"pwr\",\"v\":12}";
+  TEST_ASSERT_FALSE(parsePowerSys(other, strlen(other), 30, p));
+}
+
+void test_atlas_lights() {
+  AtlasLights l;
+  const char* f = "{\"m\":\"atlas\",\"t\":\"lights\",\"n\":[\"Bar\",\"Ditch\",\"Rock\",\"Amber\"],\"on\":[1,0,1,0],\"lvl\":[100,null,40,null],\"lock\":\"Bar off above 25 mph\"}";
+  TEST_ASSERT_TRUE(parseLights(f, strlen(f), l));
+  TEST_ASSERT_EQUAL(4, l.n);
+  TEST_ASSERT_TRUE(l.on[0] && !l.on[1] && l.on[2]);
+  TEST_ASSERT_EQUAL(100, l.lvl[0]);
+  TEST_ASSERT_EQUAL(-1, l.lvl[1]);
+  TEST_ASSERT_EQUAL(40, l.lvl[2]);
+  TEST_ASSERT_EQUAL_STRING("Bar off above 25 mph", l.lock);
+  char b[64];
+  lightsSummary(l, b, sizeof b);
+  TEST_ASSERT_EQUAL_STRING("2 on: Bar, Rock", b);
+  lightBody(b, sizeof b, 2, true, 60);
+  TEST_ASSERT_EQUAL_STRING("{\"ch\":2,\"on\":1,\"lvl\":60}", b);
+  lightBody(b, sizeof b, 1, false, -1);
+  TEST_ASSERT_EQUAL_STRING("{\"ch\":1,\"on\":0}", b);
+}
+
+void test_atlas_cams() {
+  AtlasCams c;
+  const char* f = "{\"m\":\"atlas\",\"t\":\"cams\",\"c\":[[\"front\",\"Front\"],[\"../etc\",\"Bad\"],[\"under\",\"\"]]}";
+  TEST_ASSERT_TRUE(parseCams(f, strlen(f), c));
+  TEST_ASSERT_EQUAL(2, c.n);  // the odd id is skipped
+  TEST_ASSERT_EQUAL_STRING("front", c.id[0]);
+  TEST_ASSERT_EQUAL_STRING("under", c.name[1]);  // no name: the id
+  char p[48];
+  TEST_ASSERT_TRUE(camPath("front", p, sizeof p));
+  TEST_ASSERT_EQUAL_STRING("/api/cam/front.jpg?w=320", p);
+  TEST_ASSERT_FALSE(camPath("Front", p, sizeof p));
+}
+
+void test_mesh_nodes() {
+  MeshNode m;
+  const char* f = "{\"m\":\"atlas\",\"t\":\"node\",\"id\":\"!a1b2c3d4\",\"n\":\"Dad\",\"lat\":43.0,\"lon\":-85.0,\"at\":1795000000,\"snr\":6.5,\"bat\":80,\"hops\":1}";
+  TEST_ASSERT_TRUE(parseNode(f, strlen(f), m));
+  TEST_ASSERT_EQUAL_STRING("Dad", m.name);
+  TEST_ASSERT_EQUAL(80, m.bat);
+  const char* zero = "{\"m\":\"atlas\",\"t\":\"node\",\"id\":\"!x\",\"lat\":0,\"lon\":0}";
+  TEST_ASSERT_FALSE(parseNode(zero, strlen(zero), m));  // no fix
+  MeshNodes all;
+  MeshNode a, b, older;
+  snprintf(a.id, sizeof a.id, "!a");
+  a.at = 100;
+  snprintf(b.id, sizeof b.id, "!b");
+  b.at = 200;
+  all.put(a);
+  all.put(b);
+  older = a;
+  older.at = 50;
+  older.lat = 1;
+  all.put(older);  // an older position doesn't replace a newer one
+  TEST_ASSERT_EQUAL(2, all.count);
+  TEST_ASSERT_EQUAL_FLOAT(0, (float)all.n[0].lat);
+  int idx[kMaxNodes], k;
+  all.sorted(idx, &k);
+  TEST_ASSERT_EQUAL_STRING("!b", all.n[idx[0]].id);
+  // 1 degree of latitude north is about 111.2 km.
+  TEST_ASSERT_FLOAT_WITHIN(200, 111195, (float)distanceM(43, -85, 44, -85));
+  TEST_ASSERT_EQUAL_STRING("N", compass8(bearingDeg(43, -85, 44, -85)));
+  TEST_ASSERT_EQUAL_STRING("E", compass8(bearingDeg(43, -85, 43, -84)));
+  MeshNode n2;
+  n2.lat = 43.02;
+  n2.lon = -85.02;
+  char w[24];
+  meshWhere(n2, 43, -85, Units::Metric, w, sizeof w);
+  TEST_ASSERT_EQUAL_STRING("2.8 km NW", w);
+  meshWhere(n2, 43, -85, Units::US, w, sizeof w);
+  TEST_ASSERT_EQUAL_STRING("1.7 mi NW", w);
+  double x, y, la, lo;
+  tileXY(43.0, -85.0, 10, &x, &y);
+  TEST_ASSERT_EQUAL(270, (int)x);
+  tileLatLon(x, y, 10, &la, &lo);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 43.0, (float)la);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, -85.0, (float)lo);
+}
+
 void test_share_password() {
   uint8_t r[10] = {0, 1, 2, 3, 4, 250, 251, 252, 253, 254};
   char p[11];
@@ -1052,6 +1155,10 @@ int main() {
   RUN_TEST(test_fob_status);
   RUN_TEST(test_atlas_alerts);
   RUN_TEST(test_atlas_attitude);
+  RUN_TEST(test_atlas_power_sys);
+  RUN_TEST(test_atlas_lights);
+  RUN_TEST(test_atlas_cams);
+  RUN_TEST(test_mesh_nodes);
   RUN_TEST(test_attitude_ground_span);
   RUN_TEST(test_ha_configure);
   RUN_TEST(test_ha_parse_state);

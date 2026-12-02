@@ -46,6 +46,19 @@ enum : uint8_t { P_BG, P_SKY, P_GROUND, P_LINE, P_MARK, P_RING, P_AMBER, P_RED, 
 
 AtlasMod* AtlasMod::self_ = nullptr;
 
+namespace {
+AtlasSub* subs[6] = {};
+int nSubs = 0;
+}  // namespace
+
+void AtlasMod::addSub(AtlasSub* s) {
+  for (int i = 0; i < nSubs; i++)
+    if (subs[i] == s) return;  // begin() can run again after a toggle
+  if (nSubs < 6) subs[nSubs++] = s;
+}
+
+const char* AtlasMod::ownerToken() { return DASH_ATLAS_OWNER_TOKEN; }
+
 AtlasMod::AtlasMod() : units_{"units", "Units", kUnits, 2, 0}, link_{"link", "Link", kLinks, 3, 0}, mqtt_(tcp_) { self_ = this; }
 
 void AtlasMod::begin() {
@@ -126,6 +139,15 @@ void AtlasMod::onMqtt(char* topic, uint8_t* payload, unsigned int len) {
 void AtlasMod::onFrame(const char* json, size_t len, dash::Via via, uint32_t now) {
   if (via == dash::Via::EspNow && !useEspNow()) return;
   if (via == dash::Via::Mqtt && !useMqtt()) return;
+  // Frames for the other Atlas mods go to them.
+  char m[12], t[12];
+  if (nSubs && dash::peekFrame(json, len, m, sizeof m, t, sizeof t)) {
+    for (int i = 0; i < nSubs; i++)
+      if (subs[i]->atlasFrame(t, json, len, now)) {
+        lastVia_ = via;
+        return;
+      }
+  }
   uint8_t wasLvl = st_.alertLvl;
   bool wasSeen = st_.alertSeen;
   char wasId[sizeof st_.alertId];
@@ -697,6 +719,11 @@ void AtlasMod::drawTiltStatus(uint32_t now) {
 // ---------- Fob page ----------
 bool AtlasMod::fobReachable() const {
   return *DASH_ATLAS_OWNER_TOKEN && WiFi.status() == WL_CONNECTED && (*DASH_ATLAS_API_HOST || net::onAtlasWifi());
+}
+
+String AtlasMod::apiUrl(const char* path) const {
+  String host = *DASH_ATLAS_API_HOST ? String(DASH_ATLAS_API_HOST) : IPAddress(net::gateway()).toString();
+  return "http://" + host + ":" + String(DASH_ATLAS_API_PORT) + path;
 }
 
 int AtlasMod::fobHttp(const char* method, const char* path, const String& body, String* reply) {
