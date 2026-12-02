@@ -16,10 +16,8 @@ import dash.app.R
 import dash.app.SettingsStore
 import dash.app.Shared
 import dash.core.ApiResult
-import dash.core.LeanTruckAgent
 import dash.core.PhoneModel
-import dash.core.TruckTools
-import dash.core.Truckd
+import dash.core.PhoneWhisper
 import dash.core.TruckdBrainLink
 import dash.core.UrlConnectionHttp
 import dash.core.serveOnce
@@ -80,13 +78,12 @@ class BrainService : Service() {
                 continue
             }
             val model = PhoneModel(s.brainUrl, s.brainKey, s.brainModel, modelHttp)
-            val truckd = Truckd(s.truckdHost, s.ownerToken, pollHttp)
-            val tools = TruckTools.all({ Shared.reports.state.value }, s.units, { truckd.fobStatus() })
-            val agent = LeanTruckAgent(model, tools)
+            val chain = BrainSetup.chain(s, modelHttp, pollHttp, Shared.reports)
+            val whisper = PhoneWhisper(s.whisperUrl)
             val link = TruckdBrainLink(s.truckdHost, s.ownerToken, pollHttp)
 
             val up = model.healthy()
-            when (val r = serveOnce(link, agent, if (up) 25 else 1, s.brainModel.ifBlank { "phone" })) {
+            when (val r = serveOnce(link, { q -> chain.ask(q.text, q.history, q.from).answer }, if (up) 25 else 1, s.brainModel.ifBlank { "phone" }, { whisper.transcribe(it) })) {
                 is ApiResult.Ok -> {
                     awaySinceMs = 0L
                     // truckd answers, so the truck is near: warm the model up before the first real question.

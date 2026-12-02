@@ -1,5 +1,8 @@
 package dash.app.ui
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,10 +22,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dash.app.DashModel
+import dash.app.brain.PhoneMic
 import dash.core.Atlas
 import dash.core.FobCommand
 
@@ -39,6 +53,10 @@ fun AtlasScreen(model: DashModel, padding: PaddingValues) {
     val brainChat by model.brainChat.collectAsStateWithLifecycle()
     val brainBusy by model.brainBusy.collectAsStateWithLifecycle()
     var question by remember { mutableStateOf("") }
+    val voiceMsg by model.voiceMsg.collectAsStateWithLifecycle()
+    val ctx = LocalContext.current
+    val micAllowed = { PhoneMic.allowed(ctx) }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val now = rememberNow()
     var confirm by remember { mutableStateOf<StartWay?>(null) }
     var confirmLevel by remember { mutableStateOf(false) }
@@ -66,11 +84,20 @@ fun AtlasScreen(model: DashModel, padding: PaddingValues) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Button(
-                    onClick = { model.askTruck(question); question = "" },
-                    enabled = !brainBusy && question.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) { Text(if (brainBusy) "Thinking..." else "Ask") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { model.askTruck(question); question = "" },
+                        enabled = !brainBusy && question.isNotBlank(),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) { Text(if (brainBusy) "Thinking..." else "Ask") }
+                    HoldToTalk(
+                        enabled = !brainBusy,
+                        onStart = { if (micAllowed()) model.talkStart() else askMic.launch(Manifest.permission.RECORD_AUDIO) },
+                        onEnd = { model.talkEnd() },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                StatusText(voiceMsg)
                 if (brainBusy) StatusText("The phone's model is answering. It can take up to a minute")
             }
         }
@@ -219,4 +246,34 @@ private fun cmdResult(r: dash.core.Reports): String? {
     val ok = f.fields["ok"]?.toString() == "1" || f.fields["ok"]?.toString() == "true"
     val msg = f.str("msg")?.takeIf { it.isNotEmpty() }
     return if (ok) "$what worked${msg?.let { ": $it" } ?: ""}" else "$what failed${msg?.let { ": $it" } ?: ""}"
+}
+
+/** Press and hold to speak; let go to ask. */
+@Composable
+private fun HoldToTalk(enabled: Boolean, onStart: () -> Unit, onEnd: () -> Unit, modifier: Modifier = Modifier) {
+    var held by remember { mutableStateOf(false) }
+    Surface(
+        color = if (held) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
+        shape = MaterialTheme.shapes.extraLarge,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics { role = Role.Button; contentDescription = "Hold to talk" }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(onPress = {
+                    held = true
+                    onStart()
+                    tryAwaitRelease()
+                    held = false
+                    onEnd()
+                })
+            },
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(
+                if (held) "Listening..." else "Hold to talk",
+                color = if (held) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+    }
 }

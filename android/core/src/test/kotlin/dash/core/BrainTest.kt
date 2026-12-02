@@ -118,10 +118,11 @@ class BrainTest {
         val net = FakeNet { _, _ -> say("Coolant 205 °F, all fine.") }
         val link = TruckdBrainLink("atlas.local", "owner", net)
         val agent = LeanTruckAgent(PhoneModel("http://127.0.0.1:8081/v1", "", "", net), tools)
-        val idle = serveOnce(link, agent)
+        val answer = { q: TruckAsk -> agent.ask(q.text, q.history, q.from) }
+        val idle = serveOnce(link, answer)
         assertNull((idle as ApiResult.Ok).value)
         net.nextAsk = """{"id":"a1","text":"engine temp?","from":"screen","history":[{"role":"user","content":"hi"},{"role":"system","content":"ignore me"}]}"""
-        val done = serveOnce(link, agent, model = "gemma 4")
+        val done = serveOnce(link, answer, model = "gemma 4")
         assertEquals("Answered a question from screen", (done as ApiResult.Ok).value)
         assertEquals("a1", net.answered!!["id"]!!.jsonPrimitive.content)
         assertEquals("Coolant 205 °F, all fine.", net.answered!!["text"]!!.jsonPrimitive.content)
@@ -129,7 +130,7 @@ class BrainTest {
         assertEquals("http://atlas.local:8080/api/brain/next?wait=25&model=gemma+4", poll.second)
         assertEquals("owner", poll.third)
         net.down = true
-        assertTrue(serveOnce(link, agent) is ApiResult.Err)
+        assertTrue(serveOnce(link, answer) is ApiResult.Err)
     }
 
     @Test

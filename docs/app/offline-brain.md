@@ -11,16 +11,22 @@ DASH / S.C.R.E.E.N / voice ──> truckd (Pi) ──> home FAITH/Argos   when h
                                          (DASH app ⇄ Termux llama-server)
 ```
 
-- **truckd picks the brain.** It sends a question home when home answers, to the
-  phone when it doesn't, and says "no brain right now" when neither does
-  (A.T.L.A.S `docs/api.md`, "Offline brain").
+- **The phone picks the brain.** truckd hands questions to the DASH app while
+  it's polling, and the app tries **home (Argos)**, then **this phone's model**,
+  then **the cloud** (OpenRouter or any OpenAI-style API over 4G) if you
+  allowed it. Without the phone, truckd asks home itself (A.T.L.A.S
+  `docs/api.md`, "Offline brain").
+- **DASH can also ask directly** over Bluetooth with the Brain mod
+  ([../mods/brain.md](../mods/brain.md)). S.C.R.E.E.N asks through Atlas.
 - **The phone dials out.** The DASH app long-polls truckd for questions and posts
   the answers back, so nothing on the phone listens on the truck network.
 - **Built for a small model.** A short prompt, six read-only tools, the last six
   messages and three tool rounds (`android/core/.../Brain.kt`).
 - **It can only look.** The tools read what DASH and truckd report: gauges and
   tilt, engine codes, position, weather, Atlas's alerts, power and sync, and the
-  fob module's status. Lock, unlock and start stay buttons on the Fob page. The
+  fob module's status. Mods add their own read tools once they've been heard:
+  Power (`power_status`), Lights (`lights_status`), Mesh (`mesh_friends`), so a
+  small model only sees the tools for what your truck has. Lock, unlock and start stay buttons on the Fob page. The
   model has no home tools, no family data and no internet.
 
 ## Set it up (once)
@@ -59,6 +65,29 @@ DASH / S.C.R.E.E.N / voice ──> truckd (Pi) ──> home FAITH/Argos   when h
    - paste the key from `cat ~/.llama-key`;
    - switch on **Answer the truck from this phone** and tap **Save**.
 5. Set Termux's battery use to **Unrestricted**, and do the same for DASH.
+
+## Brain sources
+
+**Settings → Truck brain sources.** Tried in this order; a source that isn't
+set up, or doesn't answer at all, is skipped.
+
+| Source | Address | Notes |
+| --- | --- | --- |
+| Home (Argos) | `http://argos.lan:8080/v1`, or your gateway's address | the big models; on home Wi-Fi, or over 4G if you expose Argos (with a key) |
+| This phone | `http://127.0.0.1:8081/v1` | Gemma 4 in Termux; no data used; the lean loop |
+| Cloud | `https://openrouter.ai/api/v1` | off by default; https only; uses 4G data and costs money. A model id such as `google/gemma-4-26b-a4b-it` |
+
+The cloud doesn't see where the truck is (the position and mesh tools are left
+out) unless you switch on **Let the cloud see where the truck is**.
+
+## Speaking
+
+- **Hold to talk** on the Atlas page records with the phone's mic while you
+  hold it (15 s at most), and `whisper-server` in Termux turns it into words.
+  The audio stays on the phone. The first time, Android asks for the mic.
+- Spoken questions from DASH and S.C.R.E.E.N come through truckd as
+  recordings; the phone transcribes them the same way and sends back what it
+  heard with the answer.
 
 ## What happens on a ride
 

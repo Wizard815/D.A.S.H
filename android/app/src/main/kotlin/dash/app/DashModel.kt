@@ -5,15 +5,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dash.app.ble.AtlasBle
 import dash.app.brain.BrainService
+import dash.app.brain.BrainSetup
+import dash.app.brain.PhoneMic
 import dash.app.brain.TermuxBrain
+import dash.core.BrainMod
+import dash.core.PhoneWhisper
 import dash.app.ble.LinkState
 import dash.app.ble.ReportsBle
 import dash.core.ApiResult
 import dash.core.AskFrom
 import dash.core.BrainMsg
-import dash.core.LeanTruckAgent
-import dash.core.PhoneModel
-import dash.core.TruckTools
 import dash.core.AtlasOwner
 import dash.core.FOB_EXP_AHEAD_S
 import dash.core.FallbackAtlas
@@ -55,7 +56,7 @@ class DashModel(app: Application) : AndroidViewModel(app) {
     val settings: StateFlow<Settings> = _settings.asStateFlow()
 
     val reports: ReportStore = Shared.reports
-    private val reportsBle = ReportsBle(app) { reports.accept(it, Via.BLE) }
+    private val reportsBle = ReportsBle(app) { onBleFrame(it) }
     val link: StateFlow<LinkState> = reportsBle.state
 
     private val _titan = MutableStateFlow(Fetched<Glance>())
@@ -96,7 +97,10 @@ class DashModel(app: Application) : AndroidViewModel(app) {
         refreshAll()
     }
 
-    /** Ask the phone's own model about the truck, from this screen. No truckd needed. */
+    private fun chain(): dash.core.BrainChain = BrainSetup.chain(
+        _settings.value, UrlConnectionHttp(connectMs = 2500, readMs = 120_000), http, reports)
+
+    /** Ask the truck brain from this screen: home, this phone, then the cloud if allowed. No truckd needed. */
     fun askTruck(question: String) {
         val q = question.trim()
         if (q.isEmpty() || _brainBusy.value) return
@@ -104,15 +108,42 @@ class DashModel(app: Application) : AndroidViewModel(app) {
         _brainChat.value = before + BrainMsg("user", q)
         _brainBusy.value = true
         viewModelScope.launch {
-            val s = _settings.value
-            val a = withContext(Dispatchers.IO) {
-                val model = PhoneModel(s.brainUrl, s.brainKey, s.brainModel, UrlConnectionHttp(connectMs = 2000, readMs = 120_000))
-                val local = if (s.truckdHost.isNotBlank() && s.ownerToken.isNotBlank()) Truckd(s.truckdHost, s.ownerToken, http) else null
-                val tools = TruckTools.all({ reports.state.value }, s.units, local?.let { t -> { t.fobStatus() } })
-                LeanTruckAgent(model, tools).ask(q, before, AskFrom.PHONE)
-            }
-            _brainChat.value = (_brainChat.value + BrainMsg("assistant", a.text)).takeLast(12)
+            val r = withContext(Dispatchers.IO) { chain().ask(q, before, AskFrom.PHONE) }
+            val by = r.kind?.let { " (${it.words})" } ?: ""
+            _brainChat.value = (_brainChat.value + BrainMsg("assistant", r.answer.text + by)).takeLast(12)
             _brainBusy.value = false
+        }
+    }
+
+    /** Hold to talk: records while held, then Whisper on this phone turns it into the question. */
+    private val _voiceMsg = MutableStateFlow("")
+    val voiceMsg: StateFlow<String> = _voiceMsg.asStateFlow()
+
+    fun talkStart() {
+        if (PhoneMic.listening || _brainBusy.value) return
+        if (!PhoneMic.allowed(getApplication())) { _voiceMsg.value = "Allow the microphone first"; return }
+        PhoneMic.listening = true
+        _voiceMsg.value = "Listening... let go when you're done"
+        viewModelScope.launch {
+            val wav = PhoneMic.record()
+            if (wav == null) { _voiceMsg.value = "Didn't hear anything. Hold the button while you speak"; return@launch }
+            _voiceMsg.value = "Working out what you said..."
+            when (val t = withContext(Dispatchers.IO) { PhoneWhisper(_settings.value.whisperUrl).transcribe(wav) }) {
+                is ApiResult.Ok -> { _voiceMsg.value = ""; askTruck(t.value) }
+                is ApiResult.Err -> _voiceMsg.value = t.words
+            }
+        }
+    }
+
+    fun talkEnd() { PhoneMic.listening = false }
+
+    /** Frames from DASH: reports, and Brain mod questions it asks this phone directly (docs/mods/brain.md). */
+    private fun onBleFrame(text: String) {
+        reports.accept(text, Via.BLE)
+        val ask = dash.core.Frame.parse(text)?.let { BrainMod.ask(it) } ?: return
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { chain().ask(ask.q, emptyList(), ask.from) }
+            reportsBle.send(BrainMod.answerFrames(ask.id, r.answer))
         }
     }
 

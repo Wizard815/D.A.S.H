@@ -116,11 +116,39 @@ fun SettingsScreen(model: DashModel, padding: PaddingValues, allowBluetooth: () 
                 Secret("Model key (~/.llama-key in Termux)", s.brainKey) { s = s.copy(brainKey = it) }
                 Field("Model name (a label)", s.brainModel, "gemma-4-e4b") { s = s.copy(brainModel = it) }
                 Field("Termux script", s.termuxScript, "/data/data/com.termux/files/home/bin/phone-ai.sh") { s = s.copy(termuxScript = it) }
+                Field("Whisper address (speech to text)", s.whisperUrl, "http://127.0.0.1:8080") { s = s.copy(whisperUrl = it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { brainNote = model.termux("start") ?: "Asked Termux to start the model" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Start model") }
                     OutlinedButton(onClick = { brainNote = model.termux("stop") ?: "Asked Termux to stop the model" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop model") }
                 }
                 StatusText(brainNote)
+            }
+        }
+        item {
+            InfoCard("Truck brain sources") {
+                Text(
+                    "Tried in order: home (Argos), this phone, then the cloud. Any OpenAI-style address works.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text("Home (Argos)", style = MaterialTheme.typography.labelLarge)
+                Field("Address", s.homeBrainUrl, "http://argos.lan:8080/v1") { s = s.copy(homeBrainUrl = it) }
+                Secret("API key", s.homeBrainKey) { s = s.copy(homeBrainKey = it) }
+                Field("Model", s.homeBrainModel, "faith") { s = s.copy(homeBrainModel = it) }
+                Text("Cloud, the emergency way out", style = MaterialTheme.typography.labelLarge)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Use the cloud when home and the phone don't answer (uses 4G data and costs money)", modifier = Modifier.weight(1f))
+                    Switch(checked = s.cloudOn, onCheckedChange = { s = s.copy(cloudOn = it) },
+                        modifier = Modifier.semantics { contentDescription = "Use the cloud" })
+                }
+                Field("Address (https)", s.cloudUrl, "https://openrouter.ai/api/v1") { s = s.copy(cloudUrl = it) }
+                if (s.cloudUrl.isNotBlank() && !s.cloudUrl.trim().startsWith("https://")) StatusText("The cloud address must start with https://", error = true)
+                Secret("API key", s.cloudKey) { s = s.copy(cloudKey = it) }
+                Field("Model", s.cloudModel, "google/gemma-4-26b-a4b-it") { s = s.copy(cloudModel = it) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Let the cloud see where the truck is", modifier = Modifier.weight(1f))
+                    Switch(checked = s.cloudSeesPosition, onCheckedChange = { s = s.copy(cloudSeesPosition = it) },
+                        modifier = Modifier.semantics { contentDescription = "Let the cloud see the truck's position" })
+                }
             }
         }
         item {

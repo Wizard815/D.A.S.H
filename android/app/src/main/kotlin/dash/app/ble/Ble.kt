@@ -21,6 +21,9 @@ object BleIds {
     val REPORTS_SERVICE: UUID = UUID.fromString("6a7c0101-4a1e-4d4b-9a54-44415348aa01")
     val REPORTS_FRAMES: UUID = UUID.fromString("6a7c0102-4a1e-4d4b-9a54-44415348aa01")
 
+    /** Brain mod answers, phone to DASH: write with response, one frame per write (docs/mods/brain.md). */
+    val BRAIN_ANSWERS: UUID = UUID.fromString("6a7c0103-4a1e-4d4b-9a54-44415348aa01")
+
     /** The Atlas bridge's remote start service (bridge/src/main.cpp). */
     val ATLAS_SERVICE: UUID = UUID.fromString("6a7c0001-4a1e-4d4b-9a54-41544c415331")
     val ATLAS_CMD: UUID = UUID.fromString("6a7c0002-4a1e-4d4b-9a54-41544c415331")

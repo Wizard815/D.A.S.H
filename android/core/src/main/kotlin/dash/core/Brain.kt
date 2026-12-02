@@ -240,15 +240,24 @@ object TruckTools {
 }
 
 /** A question truckd hands to this phone: from DASH, S.C.R.E.E.N or voice. */
-data class TruckAsk(val id: String, val text: String, val from: AskFrom, val history: List<BrainMsg>)
+data class TruckAsk(val id: String, val text: String, val from: AskFrom, val history: List<BrainMsg>, val hasAudio: Boolean = false)
 
 /**
  * The phone's link to truckd's brain queue (A.T.L.A.S docs/api.md, "Offline brain").
  * The phone dials out: it long-polls GET /api/brain/next and posts each answer
  * back, so nothing on the phone listens on the truck network.
  */
-class TruckdBrainLink(host: String, private val ownerToken: String, private val http: Http) {
+class TruckdBrainLink(
+    host: String,
+    private val ownerToken: String,
+    private val http: Http,
+    /** GET a binary body (a question's audio). The default uses HttpURLConnection. */
+    private val fetchBytes: (url: String, bearer: String) -> ByteArray? = ::getBytes,
+) {
     private val base = truckdBase(host)
+
+    /** A spoken question's audio (a 16 kHz WAV DASH or S.C.R.E.E.N recorded), for Whisper on this phone. */
+    fun audio(id: String): ByteArray? = fetchBytes("$base/api/brain/audio/${java.net.URLEncoder.encode(id, "UTF-8")}", ownerToken)
 
     /** The next question, null when none came within [waitS], or Err when truckd isn't there. */
     fun next(waitS: Int = 25, model: String = ""): ApiResult<TruckAsk?> {
@@ -263,13 +272,15 @@ class TruckdBrainLink(host: String, private val ownerToken: String, private val 
             val role = m.str("role")?.takeIf { it == "user" || it == "assistant" } ?: return@mapNotNull null
             BrainMsg(role, m.str("content") ?: return@mapNotNull null)
         } ?: emptyList()
-        return ApiResult.Ok(TruckAsk(id, o.str("text") ?: "", AskFrom.of(o.str("from")), history), Path.LOCAL)
+        return ApiResult.Ok(TruckAsk(id, o.str("text") ?: "", AskFrom.of(o.str("from")), history, o.bool("audio") == true), Path.LOCAL)
     }
 
-    fun answer(id: String, a: BrainAnswer): ApiResult<Unit> {
+    /** `heard`: what Whisper made of a spoken question, so the screen can show it. */
+    fun answer(id: String, a: BrainAnswer, heard: String? = null): ApiResult<Unit> {
         val body = buildJsonObject {
             put("id", id)
             put("text", a.text)
+            if (heard != null) put("heard", heard)
             put("ok", a.ok)
             putJsonArray("tools") { a.tools.distinct().forEach { add(it) } }
         }
@@ -279,18 +290,60 @@ class TruckdBrainLink(host: String, private val ownerToken: String, private val 
 }
 
 /**
- * One pass of the phone's brain loop: wait for a question from truckd, answer
- * it with the phone's model, send the answer back. Ok(null): nothing came.
- * Ok(words): what was answered, for the notification. Err: truckd isn't there.
+ * One pass of the phone's brain loop: wait for a question from truckd, turn a
+ * spoken one into words with [hear] (Whisper on this phone), answer it with
+ * [answer], send the answer back. Ok(null): nothing came. Ok(words): what was
+ * answered, for the notification. Err: truckd isn't there.
  */
-fun serveOnce(link: TruckdBrainLink, agent: LeanTruckAgent, waitS: Int = 25, model: String = ""): ApiResult<String?> {
-    val ask = when (val n = link.next(waitS, model)) {
+fun serveOnce(
+    link: TruckdBrainLink,
+    answer: (TruckAsk) -> BrainAnswer,
+    waitS: Int = 25,
+    model: String = "",
+    hear: ((ByteArray) -> ApiResult<String>)? = null,
+): ApiResult<String?> {
+    var ask = when (val n = link.next(waitS, model)) {
         is ApiResult.Err -> return n
         is ApiResult.Ok -> n.value ?: return ApiResult.Ok(null, Path.LOCAL)
     }
-    val a = agent.ask(ask.text, ask.history, ask.from)
-    return when (val r = link.answer(ask.id, a)) {
+    if (ask.text.isBlank() && ask.hasAudio) {
+        val heard = link.audio(ask.id)?.let { bytes -> hear?.invoke(bytes) }
+        ask = when (heard) {
+            is ApiResult.Ok -> ask.copy(text = heard.value)
+            is ApiResult.Err -> { link.answer(ask.id, BrainAnswer(heard.words, emptyList(), ok = false)); return ApiResult.Ok("Couldn't hear a question from ${ask.from.wire}", Path.LOCAL) }
+            null -> { link.answer(ask.id, BrainAnswer("The phone couldn't get the recording.", emptyList(), ok = false)); return ApiResult.Ok("Couldn't get a recording from truckd", Path.LOCAL) }
+        }
+    }
+    val a = answer(ask)
+    return when (val r = link.answer(ask.id, a, heard = if (ask.hasAudio) ask.text else null)) {
         is ApiResult.Err -> r
         is ApiResult.Ok -> ApiResult.Ok("Answered a question from ${ask.from.wire}", Path.LOCAL)
+    }
+}
+
+/** GET a binary body with a bearer token; null when it fails. At most 4 MB. */
+internal fun getBytes(url: String, bearer: String): ByteArray? {
+    val c = runCatching { java.net.URI(url).toURL().openConnection() as java.net.HttpURLConnection }.getOrNull() ?: return null
+    return try {
+        c.connectTimeout = 3000
+        c.readTimeout = 15_000
+        c.instanceFollowRedirects = false
+        c.setRequestProperty("Authorization", "Bearer $bearer")
+        if (c.responseCode != 200) return null
+        c.inputStream.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > 4 * 1024 * 1024) return null
+            }
+            out.toByteArray()
+        }
+    } catch (e: java.io.IOException) {
+        null
+    } finally {
+        c.disconnect()
     }
 }
