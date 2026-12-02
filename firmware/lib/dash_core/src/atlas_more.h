@@ -89,6 +89,28 @@ const char* compass8(double deg);  // "N", "NE", ...
 // "2.3 km NE" (or miles), from a reference point.
 void meshWhere(const MeshNode& m, double refLat, double refLon, Units u, char* buf, size_t n);
 
+// ---------- water tanks ----------
+// {"t":"water","n":["Camp"],"l":[13.6],"cap":[18.9],"c":[3.1],"dl":[2.5],"w":0}
+// Litres and degrees C on the wire; "c" and "dl" (days left) may be null.
+constexpr int kMaxTanks = 4;
+struct AtlasWater {
+  uint8_t n = 0;
+  char name[kMaxTanks][12] = {};
+  float l[kMaxTanks], cap[kMaxTanks], c[kMaxTanks], dl[kMaxTanks];
+  uint8_t warn = 0;  // 0, 2 or 3, from truckd
+  uint32_t rev = 0;
+  bool have = false;
+  AtlasWater();
+  float pct(int i) const;      // NAN without a capacity
+  bool freezing(int i) const;  // at or under 1 C
+  bool low(int i) const;       // at or under 20 %
+};
+bool parseWater(const char* json, size_t len, AtlasWater& out);
+// "3.6 gal (72%)" or "13.6 L (72%)".
+void tankAmount(const AtlasWater& w, int i, Units u, char* buf, size_t n);
+// The Home card line: "Camp 3.6 gal (72%), about 2 days" or "Camp may freeze: 31°F".
+void waterSummary(const AtlasWater& w, Units u, char* buf, size_t n, bool* attention);
+
 // Slippy-map tiles: fractional tile x/y of a point at zoom z, and back.
 void tileXY(double lat, double lon, int z, double* x, double* y);
 void tileLatLon(double x, double y, int z, double* lat, double* lon);

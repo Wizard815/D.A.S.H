@@ -87,4 +87,15 @@ class AtlasMoreTest {
         assertEquals(MeshNode.KEEP, nodes.size)
         assertFalse("n0" in nodes)
     }
+
+    @Test
+    fun water_matchesTheDevice() {
+        val store = ReportStore { 1_000L }
+        assertNull(Water.summary(store.state.value, Units.US))
+        store.accept("""{"m":"atlas","t":"water","n":["Camp"],"l":[13.6],"cap":[18.9],"c":[3.1],"dl":[2.4]}""", Via.BLE)
+        assertEquals("Camp 3.6 gal (72%), about 2 days" to false, Water.summary(store.state.value, Units.US))
+        assertEquals("13.6 L (72%)", Water.tanks(store.state.value.frame("atlas", "water"))[0].amount(Units.METRIC))
+        store.accept("""{"m":"atlas","t":"water","n":["Camp","Grey"],"l":[8,4],"cap":[18.9,20],"c":[-0.6,null]}""", Via.BLE)
+        assertEquals("Camp may freeze: 31°F" to true, Water.summary(store.state.value, Units.US))
+    }
 }

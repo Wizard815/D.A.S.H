@@ -47,14 +47,14 @@ enum : uint8_t { P_BG, P_SKY, P_GROUND, P_LINE, P_MARK, P_RING, P_AMBER, P_RED, 
 AtlasMod* AtlasMod::self_ = nullptr;
 
 namespace {
-AtlasSub* subs[6] = {};
+AtlasSub* subs[8] = {};
 int nSubs = 0;
 }  // namespace
 
 void AtlasMod::addSub(AtlasSub* s) {
   for (int i = 0; i < nSubs; i++)
     if (subs[i] == s) return;  // begin() can run again after a toggle
-  if (nSubs < 6) subs[nSubs++] = s;
+  if (nSubs < 8) subs[nSubs++] = s;
 }
 
 const char* AtlasMod::ownerToken() { return DASH_ATLAS_OWNER_TOKEN; }

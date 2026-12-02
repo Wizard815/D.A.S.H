@@ -41,7 +41,7 @@ Examples:
 
 ## More mods
 
-For Power, Lights, Cams and Mesh ([atlas-more.md](atlas-more.md)). DASH's
+For Power, Lights, Cams, Mesh and Water ([atlas-more.md](atlas-more.md)). DASH's
 Atlas mod hands these to them.
 
 | `t` | Fields | When |
@@ -49,6 +49,7 @@ Atlas mod hands these to them.
 | `power` | `src` the supply running Atlas now: `truck` (engine running only), `house` (the external battery or power station) or `reserve` (Atlas's own pack, to shut down); `run` 0/1 engine; `tv` truck volts; `hv` house volts (left out with nothing plugged in); `hsoc` house %; `hin` / `hout` house watts in (solar, charger) and out; `hh` hours left; `hn` its name (up to 16); `rv`, `rsoc` reserve; `w` 0, 2 or 3 | every 10 s and on change |
 | `lights` | `n` names (up to 8), `on` 0/1 each, `lvl` 0 to 100 each, or `null` for on/off-only channels; `lock` why a channel is held off, in words | on change |
 | `cams` | `c` list of `[id, name]`; ids are `[a-z0-9_-]` | when cameras come and go |
+| `water` | up to 4 tanks: `n` names (up to 12), `l` litres, `cap` capacity in litres, `c` °C or `null`, `dl` days left at the last day's use or `null`; `w` 0, 2 or 3 | every minute and on change |
 | `node` | one Meshtastic node: `id`, `n` name (up to 24), `lat`, `lon`, `at` unix time of that position, `snr`, `bat` %, `hops` | when a position is heard; all known nodes after `req` |
 
 `pwr` stays as it was (the Pi's own supply line on the Atlas screen); `power`

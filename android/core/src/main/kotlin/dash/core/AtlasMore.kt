@@ -213,3 +213,44 @@ object Mesh {
     /** Newest first. */
     fun sorted(r: Reports): List<MeshNode> = r.nodes.values.sortedByDescending { it.at }
 }
+
+/** One water tank from the `water` frame (litres and °C on the wire). */
+data class Tank(val name: String, val litres: Double?, val capacity: Double?, val tempC: Double?, val daysLeft: Double?) {
+    val pct: Int? get() = if (litres != null && capacity != null && capacity > 0) (litres / capacity * 100).coerceIn(0.0, 100.0).roundToInt() else null
+    val freezing: Boolean get() = tempC != null && tempC <= 1.0
+    val low: Boolean get() = pct?.let { it <= 20 } ?: false
+
+    fun amount(u: Units): String {
+        val l = litres ?: return "no reading"
+        val p = pct?.let { " ($it%)" } ?: ""
+        return if (u == Units.US) "%.1f gal%s".format(l / 3.78541, p) else "%.1f L%s".format(l, p)
+    }
+
+    fun temp(u: Units): String? = tempC?.let { if (u == Units.US) "${(it * 9 / 5 + 32).roundToInt()}°F" else "${it.roundToInt()}°C" }
+}
+
+object Water {
+    fun tanks(f: Frame?): List<Tank> {
+        if (f == null || f.t != "water") return emptyList()
+        val n = f.fields.arr("n") ?: return emptyList()
+        fun at(k: String, i: Int) = (f.fields.arr(k)?.getOrNull(i) as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toDoubleOrNull()
+        return n.take(4).mapIndexed { i, el ->
+            Tank((el as? JsonPrimitive)?.content?.take(12) ?: "Tank", at("l", i), at("cap", i), at("c", i), at("dl", i))
+        }
+    }
+
+    /** Same order as the device: a freezing tank, then a low one, else the first. */
+    fun summary(r: Reports, u: Units): Pair<String, Boolean>? {
+        val f = r.frame("atlas", "water") ?: return null
+        val t = tanks(f)
+        if (t.isEmpty()) return null
+        val k = t.firstOrNull { it.freezing } ?: t.firstOrNull { it.low } ?: t[0]
+        val warn = (f.long("w") ?: 0) >= 2
+        return when {
+            k.freezing -> "${k.name} may freeze: ${k.temp(u)}" to true
+            k.low -> "${k.name} low: ${k.amount(u)}" to true
+            k.daysLeft != null && k.daysLeft > 0 -> "${k.name} ${k.amount(u)}, about ${k.daysLeft.roundToInt()} day${if (k.daysLeft.roundToInt() == 1) "" else "s"}" to warn
+            else -> "${k.name} ${k.amount(u)}" to warn
+        }
+    }
+}

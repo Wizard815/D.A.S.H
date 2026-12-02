@@ -255,4 +255,87 @@ void tileLatLon(double x, double y, int z, double* lat, double* lon) {
   *lat = atan(sinh(kPi * (1 - 2 * y / nT))) * 180.0 / kPi;
 }
 
+// ---------- water tanks ----------
+AtlasWater::AtlasWater() {
+  for (int i = 0; i < kMaxTanks; i++) l[i] = cap[i] = c[i] = dl[i] = NAN;
+}
+
+float AtlasWater::pct(int i) const {
+  if (i < 0 || i >= n || isnan(l[i]) || isnan(cap[i]) || cap[i] <= 0) return NAN;
+  float p = l[i] / cap[i] * 100;
+  return p < 0 ? 0 : p > 100 ? 100 : p;
+}
+
+bool AtlasWater::freezing(int i) const { return i >= 0 && i < n && !isnan(c[i]) && c[i] <= 1.0f; }
+
+bool AtlasWater::low(int i) const {
+  float p = pct(i);
+  return !isnan(p) && p <= 20;
+}
+
+bool parseWater(const char* json, size_t len, AtlasWater& w) {
+  JsonDocument doc;
+  if (!isFrame(doc, json, len, "water")) return false;
+  JsonArrayConst names = doc["n"].as<JsonArrayConst>();
+  if (names.isNull()) return false;
+  AtlasWater o;
+  o.rev = w.rev + 1;
+  for (JsonVariantConst v : names) {
+    if (o.n == kMaxTanks) break;
+    copy(o.name[o.n], sizeof o.name[0], v);
+    o.l[o.n] = num(doc["l"][o.n]);
+    o.cap[o.n] = num(doc["cap"][o.n]);
+    o.c[o.n] = num(doc["c"][o.n]);
+    o.dl[o.n] = num(doc["dl"][o.n]);
+    o.n++;
+  }
+  int wv = doc["w"] | 0;
+  o.warn = wv >= 3 ? 3 : wv >= 2 ? 2 : 0;
+  o.have = true;
+  w = o;
+  return true;
+}
+
+void tankAmount(const AtlasWater& w, int i, Units u, char* buf, size_t n) {
+  if (i < 0 || i >= w.n || isnan(w.l[i])) {
+    snprintf(buf, n, "no reading");
+    return;
+  }
+  float p = w.pct(i);
+  char pc[10] = "";
+  if (!isnan(p)) snprintf(pc, sizeof pc, " (%d%%)", (int)lroundf(p));
+  if (u == Units::US) snprintf(buf, n, "%.1f gal%s", w.l[i] / 3.78541f, pc);
+  else snprintf(buf, n, "%.1f L%s", w.l[i], pc);
+}
+
+void waterSummary(const AtlasWater& w, Units u, char* buf, size_t n, bool* att) {
+  bool a = w.warn >= 2;
+  if (!w.have || !w.n) {
+    snprintf(buf, n, "Not heard yet");
+  } else {
+    // The tank that needs a look first: freezing, then low, else the first.
+    int k = 0;
+    for (int i = 0; i < w.n; i++)
+      if (w.freezing(i)) { k = i; break; }
+    if (!w.freezing(k))
+      for (int i = 0; i < w.n; i++)
+        if (w.low(i)) { k = i; break; }
+    char amt[24];
+    tankAmount(w, k, u, amt, sizeof amt);
+    if (w.freezing(k)) {
+      a = true;
+      if (u == Units::US) snprintf(buf, n, "%s may freeze: %d F", w.name[k], (int)lroundf(w.c[k] * 9 / 5 + 32));
+      else snprintf(buf, n, "%s may freeze: %d C", w.name[k], (int)lroundf(w.c[k]));
+    } else if (w.low(k)) {
+      a = true;
+      snprintf(buf, n, "%s low: %s", w.name[k], amt);
+    } else if (!isnan(w.dl[k]) && w.dl[k] > 0) {
+      snprintf(buf, n, "%s %s, about %d day%s", w.name[k], amt, (int)lroundf(w.dl[k]), lroundf(w.dl[k]) == 1 ? "" : "s");
+    } else {
+      snprintf(buf, n, "%s %s", w.name[k], amt);
+    }
+  }
+  if (att) *att = a;
+}
+
 }  // namespace dash

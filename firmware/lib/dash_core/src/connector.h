@@ -30,7 +30,7 @@ class Connector {
 
 class Registry {
  public:
-  static constexpr int kMax = 14;
+  static constexpr int kMax = 16;
   bool add(Connector* c);
   int count() const { return n_; }
   Connector* at(int i) const { return (i >= 0 && i < n_) ? list_[i] : nullptr; }

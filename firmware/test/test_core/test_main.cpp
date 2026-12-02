@@ -762,6 +762,37 @@ void test_atlas_cams() {
   TEST_ASSERT_FALSE(camPath("Front", p, sizeof p));
 }
 
+void test_atlas_water() {
+  AtlasWater w;
+  const char* f = "{\"m\":\"atlas\",\"t\":\"water\",\"n\":[\"Camp\",\"Grey\"],\"l\":[13.6,4],\"cap\":[18.9,20],\"c\":[3.1,null],\"dl\":[2.4,null],\"w\":0}";
+  TEST_ASSERT_TRUE(parseWater(f, strlen(f), w));
+  TEST_ASSERT_EQUAL(2, w.n);
+  TEST_ASSERT_EQUAL(72, (int)lroundf(w.pct(0)));
+  TEST_ASSERT_TRUE(isnan(w.c[1]));
+  char b[64];
+  bool att = true;
+  tankAmount(w, 0, Units::US, b, sizeof b);
+  TEST_ASSERT_EQUAL_STRING("3.6 gal (72%)", b);
+  tankAmount(w, 0, Units::Metric, b, sizeof b);
+  TEST_ASSERT_EQUAL_STRING("13.6 L (72%)", b);
+  // Grey is at 20 %: low comes first.
+  waterSummary(w, Units::US, b, sizeof b, &att);
+  TEST_ASSERT_EQUAL_STRING("Grey low: 1.1 gal (20%)", b);
+  TEST_ASSERT_TRUE(att);
+  const char* one = "{\"m\":\"atlas\",\"t\":\"water\",\"n\":[\"Camp\"],\"l\":[13.6],\"cap\":[18.9],\"c\":[3.1],\"dl\":[2.4]}";
+  TEST_ASSERT_TRUE(parseWater(one, strlen(one), w));
+  waterSummary(w, Units::US, b, sizeof b, &att);
+  TEST_ASSERT_EQUAL_STRING("Camp 3.6 gal (72%), about 2 days", b);
+  TEST_ASSERT_FALSE(att);
+  const char* cold = "{\"m\":\"atlas\",\"t\":\"water\",\"n\":[\"Camp\"],\"l\":[8],\"cap\":[18.9],\"c\":[-0.6]}";
+  TEST_ASSERT_TRUE(parseWater(cold, strlen(cold), w));
+  waterSummary(w, Units::US, b, sizeof b, &att);
+  TEST_ASSERT_EQUAL_STRING("Camp may freeze: 31 F", b);
+  TEST_ASSERT_TRUE(att);
+  const char* other = "{\"m\":\"atlas\",\"t\":\"power\"}";
+  TEST_ASSERT_FALSE(parseWater(other, strlen(other), w));
+}
+
 void test_mesh_nodes() {
   MeshNode m;
   const char* f = "{\"m\":\"atlas\",\"t\":\"node\",\"id\":\"!a1b2c3d4\",\"n\":\"Dad\",\"lat\":43.0,\"lon\":-85.0,\"at\":1795000000,\"snr\":6.5,\"bat\":80,\"hops\":1}";
@@ -1159,6 +1190,7 @@ int main() {
   RUN_TEST(test_atlas_lights);
   RUN_TEST(test_atlas_cams);
   RUN_TEST(test_mesh_nodes);
+  RUN_TEST(test_atlas_water);
   RUN_TEST(test_attitude_ground_span);
   RUN_TEST(test_ha_configure);
   RUN_TEST(test_ha_parse_state);

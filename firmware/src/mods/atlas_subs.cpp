@@ -130,6 +130,60 @@ void PowerMod::draw(uint32_t, bool full) {
   (void)full;
 }
 
+// ---------- Water ----------
+bool WaterMod::atlasFrame(const char* t, const char* json, size_t len, uint32_t now) {
+  if (strcmp(t, "water")) return false;
+  if (dash::parseWater(json, len, w_)) {
+    heardNow(now);
+    if (len <= dash::kFrameMax && now - lastBle_ >= 10000) {
+      lastBle_ = now;
+      ble_reports::frame(json, len);
+    }
+  }
+  return true;
+}
+
+bool WaterMod::homeCard(dash::HomeCard& c, uint32_t) const {
+  if (!w_.have) return false;
+  AtlasMod* a = AtlasMod::get();
+  snprintf(c.title, sizeof c.title, "Water");
+  dash::waterSummary(w_, a ? a->unitsNow() : dash::Units::US, c.line, sizeof c.line, &c.attention);
+  return true;
+}
+
+void WaterMod::opened() {
+  open_ = true;
+  drawnRev_ = UINT32_MAX;
+  if (AtlasMod::get()) AtlasMod::get()->askAgain();
+}
+
+void WaterMod::draw(uint32_t, bool) {
+  drawnRev_ = w_.rev;
+  clearContent();
+  heading("Water");
+  if (!w_.have || !w_.n) {
+    wrap("No tank heard yet. The water kit sends its level to Atlas every minute; see docs/mods/atlas-more.md, Water.", 16, kY0 + 8, W - 32, 2, MUTED, BG, 5);
+    return;
+  }
+  AtlasMod* a = AtlasMod::get();
+  dash::Units u = a ? a->unitsNow() : dash::Units::US;
+  int h = w_.n <= 2 ? 120 : w_.n == 3 ? 92 : 70, y = kY0;
+  for (int i = 0; i < w_.n; i++) {
+    char amt[32], l2[48] = "";
+    dash::tankAmount(w_, i, u, amt, sizeof amt);
+    int k = 0;
+    if (!isnan(w_.c[i])) {
+      int t = u == dash::Units::US ? (int)lroundf(w_.c[i] * 9 / 5 + 32) : (int)lroundf(w_.c[i]);
+      k += snprintf(l2 + k, sizeof l2 - k, "%d %s", t, u == dash::Units::US ? "F" : "C");
+    }
+    if (!isnan(w_.dl[i]) && w_.dl[i] > 0)
+      snprintf(l2 + k, sizeof l2 - k, "%sabout %.0f day%s left", k ? ", " : "", w_.dl[i], lroundf(w_.dl[i]) == 1 ? "" : "s");
+    const char* tag = w_.freezing(i) ? "May freeze" : w_.low(i) ? "Low" : "";
+    infoCard(y, h - 6, w_.name[i], tag, BAD, amt, l2, w_.pct(i), *tag != 0);
+    y += h;
+  }
+}
+
 // ---------- Lights ----------
 namespace {
 constexpr int kLightCols = 2, kLightRows = 4, kLightH = 48, kLightGap = 6;

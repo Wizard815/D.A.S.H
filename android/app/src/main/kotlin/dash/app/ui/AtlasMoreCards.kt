@@ -38,6 +38,7 @@ import dash.core.Reports
 import dash.core.Units
 import dash.core.ageWords
 import dash.core.cams
+import kotlin.math.roundToInt
 
 /**
  * The Atlas add-on mods on the phone: Power, Lights, Cams and Mesh
@@ -50,6 +51,17 @@ fun LazyListScope.atlasMoreItems(model: DashModel, reports: Reports, units: Unit
                 Text(line)
                 AtlasPower.lines(reports).forEach { l ->
                     Fact(if (l.warn.isNotEmpty()) "${l.label} (in use)" else l.label, l.value)
+                }
+            }
+        }
+    }
+    dash.core.Water.summary(reports, units)?.let { (line, look) ->
+        item {
+            InfoCard("Water", flag = if (look) "Needs a look" else "") {
+                Text(line)
+                dash.core.Water.tanks(reports.frame("atlas", "water")).forEach { t ->
+                    val extra = listOfNotNull(t.temp(units), t.daysLeft?.takeIf { it > 0 }?.let { "about ${it.roundToInt()} days" })
+                    Fact(t.name + if (extra.isNotEmpty()) " (${extra.joinToString(", ")})" else "", t.amount(units), if (t.freezing) "May freeze" else if (t.low) "Low" else "")
                 }
             }
         }

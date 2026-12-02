@@ -26,6 +26,9 @@
 #ifndef DASH_MOD_CAMS
 #define DASH_MOD_CAMS 1
 #endif
+#ifndef DASH_MOD_WATER
+#define DASH_MOD_WATER 1
+#endif
 #ifndef DASH_MOD_MESH
 #define DASH_MOD_MESH 1
 #endif
@@ -58,6 +61,9 @@ LightsMod lights;
 #endif
 #if DASH_MOD_CAMS
 CamsMod cams;
+#endif
+#if DASH_MOD_WATER
+WaterMod water;
 #endif
 #if DASH_MOD_MESH
 MeshMod mesh;
@@ -95,6 +101,9 @@ void addAll(dash::ModList& list, dash::Registry& links) {
 #endif
 #if DASH_MOD_CAMS
   add(list, links, &cams);
+#endif
+#if DASH_MOD_WATER
+  add(list, links, &water);
 #endif
 #if DASH_MOD_MESH
   add(list, links, &mesh);
