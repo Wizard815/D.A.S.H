@@ -14,6 +14,20 @@
 #endif
 #if DASH_MOD_ATLAS
 #include "atlas_mod.h"
+#include "atlas_subs.h"
+#endif
+// Add-ons that ride on Atlas (docs/mods/atlas-more.md).
+#ifndef DASH_MOD_POWER
+#define DASH_MOD_POWER 1
+#endif
+#ifndef DASH_MOD_LIGHTS
+#define DASH_MOD_LIGHTS 1
+#endif
+#ifndef DASH_MOD_CAMS
+#define DASH_MOD_CAMS 1
+#endif
+#ifndef DASH_MOD_MESH
+#define DASH_MOD_MESH 1
 #endif
 #ifndef DASH_MOD_TITAN
 #define DASH_MOD_TITAN 1
@@ -36,6 +50,18 @@ FaithMod faith;
 #endif
 #if DASH_MOD_ATLAS
 AtlasMod atlas;
+#if DASH_MOD_POWER
+PowerMod power;
+#endif
+#if DASH_MOD_LIGHTS
+LightsMod lights;
+#endif
+#if DASH_MOD_CAMS
+CamsMod cams;
+#endif
+#if DASH_MOD_MESH
+MeshMod mesh;
+#endif
 #endif
 #if DASH_MOD_TITAN
 TitanMod titan;
@@ -61,6 +87,18 @@ void addAll(dash::ModList& list, dash::Registry& links) {
 #endif
 #if DASH_MOD_ATLAS
   add(list, links, &atlas);
+#if DASH_MOD_POWER
+  add(list, links, &power);
+#endif
+#if DASH_MOD_LIGHTS
+  add(list, links, &lights);
+#endif
+#if DASH_MOD_CAMS
+  add(list, links, &cams);
+#endif
+#if DASH_MOD_MESH
+  add(list, links, &mesh);
+#endif
 #endif
 #if DASH_MOD_TITAN
   add(list, links, &titan);

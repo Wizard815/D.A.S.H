@@ -22,6 +22,13 @@ Code: [`android/`](../../android). Version 0.1, not yet run on a phone.
     passes the `att` frame on once a second). **Level here** asks first, then
     calls truckd's `POST /api/tilt/level` (or the gateway's). Only do it parked
     on flat ground.
+  - **Power, Lights, Cams, Mesh** ([../mods/atlas-more.md](../mods/atlas-more.md)),
+    each shown once Atlas has sent its frame: which supply runs Atlas and the
+    house battery; light toggles and dimming (`POST /api/lights`, truckd says
+    why when it refuses); trail cam snapshots (`GET /api/cam/<id>.jpg`, a few a
+    second on the truck Wi-Fi, every 2 s through the gateway); mesh friends
+    with distance, direction and when they last pinged. Tap one to open it in
+    a map app (OsmAnd or Organic Maps work offline).
   - **Ask the truck**: questions answered by this phone's own model, with
     read-only truck tools. With **Offline truck brain** on, DASH, S.C.R.E.E.N
     and voice can ask it through truckd when home can't be reached. See

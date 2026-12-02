@@ -58,6 +58,20 @@ Level here: forwarded to truckd's `POST /api/tilt/level` with the gateway's
 owner token. `200` or `204` means done. Only useful while parked on flat
 ground, so the app asks first.
 
+### `POST /api/v1/atlas/lights`
+
+`{"ch":0,"on":1,"lvl":100}` (`lvl` only for dimmable channels): forwarded to
+truckd's `POST /api/lights` with the gateway's owner token. `200` answers with
+truckd's new `lights` frame; an error carries truckd's reason in `error`
+("Bar stays off above 25 mph").
+
+### `GET /api/v1/atlas/cam/<id>.jpg?w=640`
+
+A trail cam snapshot: forwarded to truckd's `GET /api/cam/<id>.jpg`, the JPEG
+passed back as is (`Content-Type: image/jpeg`). `<id>` is `[a-z0-9_-]` only;
+refuse anything else. `503` while the camera hub is starting. The app asks
+about every 2 s through the gateway, so keep pictures small.
+
 ### `GET /api/v1/titan/glance`
 
 T.I.T.A.N's `GET /api/glance`, passed through as is.

@@ -1,5 +1,6 @@
 package dash.core
 
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -44,6 +45,46 @@ class UrlConnectionHttp(private val connectMs: Int = 3000, private val readMs: I
     }
 }
 
+/** For pictures: GET with a bearer token, the body as bytes (at most `max`). */
+fun interface BytesHttp {
+    fun get(url: String, bearer: String?, max: Int): Pair<Int, ByteArray>
+}
+
+class UrlConnectionBytes(private val connectMs: Int = 3000, private val readMs: Int = 8000) : BytesHttp {
+    override fun get(url: String, bearer: String?, max: Int): Pair<Int, ByteArray> {
+        val c = try {
+            URI(url).toURL().openConnection() as HttpURLConnection
+        } catch (e: Exception) {
+            return -1 to ByteArray(0)
+        }
+        return try {
+            c.connectTimeout = connectMs
+            c.readTimeout = readMs
+            c.instanceFollowRedirects = false
+            if (bearer != null) c.setRequestProperty("Authorization", "Bearer $bearer")
+            val code = c.responseCode
+            val stream = if (code >= 400) c.errorStream else c.inputStream
+            code to (stream?.use { s -> readUpTo(s, max) } ?: ByteArray(0))
+        } catch (e: IOException) {
+            -1 to ByteArray(0)
+        } finally {
+            c.disconnect()
+        }
+    }
+}
+
+/** InputStream.readNBytes needs Android 13; this works everywhere. */
+private fun readUpTo(s: java.io.InputStream, max: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    while (out.size() < max) {
+        val n = s.read(buf, 0, minOf(buf.size, max - out.size()))
+        if (n < 0) break
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+}
+
 /** Which way a request went. */
 enum class Path(val words: String) {
     LOCAL("on the local network"),
@@ -66,7 +107,36 @@ interface AtlasOwner {
 
     /** Level here: truckd zeroes the tilt sensor's mount offset. Only when parked on flat ground. */
     fun levelTilt(): ApiResult<String>
+
+    /** Lights: one channel on or off, with a level for dimmable ones. Answers with the new state. */
+    fun setLight(ch: Int, on: Boolean, level: Int?): ApiResult<Lights> = ApiResult.Err("Lights aren't set up", 0, noReply = false)
+
+    /** A trail cam snapshot (baseline JPEG). */
+    fun camSnapshot(id: String, width: Int): ApiResult<ByteArray> = ApiResult.Err("Cams aren't set up", 0, noReply = false)
 }
+
+/** Cam ids go in a URL: only [a-z0-9_-]. */
+internal fun camIdOk(id: String) = id.isNotEmpty() && id.length <= 16 && id.all { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
+
+/** The answer to POST /api/lights: the new `lights` frame (with or without "m"). */
+internal fun lightsReply(r: HttpReply, who: String, path: Path): ApiResult<Lights> {
+    if (r.code != 200) return ApiResult.Err(errorWords(r, who), r.code)
+    val o = parseObject(r.body) ?: return ApiResult.Err("$who sent an odd lights answer", r.code)
+    val withM = if (o["m"] == null || o["t"] == null) {
+        kotlinx.serialization.json.JsonObject(o + mapOf("m" to JsonPrimitive("atlas"), "t" to JsonPrimitive("lights")))
+    } else o
+    val l = Frame.fromJson(withM)?.let { Lights.from(it) } ?: return ApiResult.Err("$who sent an odd lights answer", r.code)
+    return ApiResult.Ok(l, path)
+}
+
+internal fun snapshotReply(code: Int, body: ByteArray, who: String, path: Path): ApiResult<ByteArray> = when {
+    code == 200 && body.size >= 3 && body[0] == 0xFF.toByte() && body[1] == 0xD8.toByte() -> ApiResult.Ok(body, path)
+    code == 200 -> ApiResult.Err("$who sent something that isn't a picture", code)
+    code == 503 -> ApiResult.Err("The camera hub is starting. Try again in a few seconds", code)
+    else -> ApiResult.Err(errorWords(HttpReply(code, body.take(512).toByteArray().toString(Charsets.UTF_8)), who), code)
+}
+
+const val SNAPSHOT_MAX = 512 * 1024
 
 /** T.I.T.A.N's read-only board. */
 interface TitanBoard {
@@ -97,7 +167,12 @@ fun truckdBase(host: String, defaultPort: Int = 8080): String {
 }
 
 /** truckd on the truck network: GET /api/fob and POST /api/cmd/fob. */
-class Truckd(host: String, private val ownerToken: String, private val http: Http) : AtlasOwner {
+class Truckd(
+    host: String,
+    private val ownerToken: String,
+    private val http: Http,
+    private val bytes: BytesHttp = UrlConnectionBytes(),
+) : AtlasOwner {
     private val base = truckdBase(host)
 
     override fun fobStatus(): ApiResult<FobStatus> {
@@ -117,6 +192,15 @@ class Truckd(host: String, private val ownerToken: String, private val http: Htt
         val r = http.send("POST", "$base/api/tilt/level", ownerToken, "{}")
         if (r.code != 200 && r.code != 204) return ApiResult.Err(errorWords(r, "truckd"), r.code)
         return ApiResult.Ok(LEVEL_DONE, Path.LOCAL)
+    }
+
+    override fun setLight(ch: Int, on: Boolean, level: Int?): ApiResult<Lights> =
+        lightsReply(http.send("POST", "$base/api/lights", ownerToken, lightBody(ch, on, level)), "truckd", Path.LOCAL)
+
+    override fun camSnapshot(id: String, width: Int): ApiResult<ByteArray> {
+        if (!camIdOk(id)) return ApiResult.Err("Odd camera name", 0, noReply = false)
+        val (code, body) = bytes.get("$base/api/cam/$id.jpg?w=$width", ownerToken, SNAPSHOT_MAX)
+        return snapshotReply(code, body, "truckd", Path.LOCAL)
     }
 }
 
@@ -149,6 +233,10 @@ class FallbackAtlas(private val local: AtlasOwner?, private val gateway: AtlasOw
     override fun fobCommand(cmd: FobCommand, nonce: String, exp: Long) = first({ it.fobCommand(cmd, nonce, exp) })
 
     override fun levelTilt() = first({ it.levelTilt() })
+
+    override fun setLight(ch: Int, on: Boolean, level: Int?) = first({ it.setLight(ch, on, level) })
+
+    override fun camSnapshot(id: String, width: Int) = first({ it.camSnapshot(id, width) })
 
     private fun <T> first(call: (AtlasOwner) -> ApiResult<T>): ApiResult<T> = fallback(local, gateway, call, "Set the truckd host and owner token, or a gateway, in Settings")
 }

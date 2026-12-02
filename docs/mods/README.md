@@ -1,11 +1,12 @@
 # Mods
 
 A mod is an integration for another app or device: its own screen, data
-source, settings and Home card. There are four so far: **FAITH** (its health
+source, settings and Home card. There are eight so far: **FAITH** (its health
 check and the family's projects), **Atlas**, the truck homelab
 ([atlas.md](atlas.md)), **T.I.T.A.N**, the homelab status board
 ([titan.md](titan.md)), and **Home Assistant**, a few entities and alerts
-([ha.md](ha.md)). Overseer and Argos fit the same shape.
+([ha.md](ha.md)). Four more ride on Atlas: **Power**, **Lights**, **Cams** and
+**Mesh** ([atlas-more.md](atlas-more.md)). Overseer and Argos fit the same shape.
 The DASH phone app (planned) carries the same mods, so there is one app for
 DASH and its mods; FAITH stays its own server and family app.
 
