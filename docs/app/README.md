@@ -22,6 +22,10 @@ Code: [`android/`](../../android). Version 0.1, not yet run on a phone.
     passes the `att` frame on once a second). **Level here** asks first, then
     calls truckd's `POST /api/tilt/level` (or the gateway's). Only do it parked
     on flat ground.
+  - **Ask the truck**: questions answered by this phone's own model, with
+    read-only truck tools. With **Offline truck brain** on, DASH, S.C.R.E.E.N
+    and voice can ask it through truckd when home can't be reached. See
+    [offline-brain.md](offline-brain.md).
 - **T.I.T.A.N**: `GET <url>/api/glance` with the glance token: counts, what's
   down and why, every service. Read-only.
 - **FAITH**: whether FAITH answers (`/api/health`) and a link to open it.

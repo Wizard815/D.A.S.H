@@ -26,7 +26,19 @@ data class Settings(
     /** FAITH's address, for its status card. */
     val faithUrl: String = "",
     val units: Units = Units.US,
+    /** The offline truck brain (docs/app/offline-brain.md): answer DASH, S.C.R.E.E.N and voice with this phone's model. */
+    val brainOn: Boolean = false,
+    /** llama-server in Termux (OpenAI API). */
+    val brainUrl: String = DEFAULT_BRAIN_URL,
+    val brainKey: String = "",
+    /** Only a label for truckd; llama-server answers with whatever it loaded. */
+    val brainModel: String = "",
+    /** The Termux script that starts (arg "start") and stops (arg "stop") the model. */
+    val termuxScript: String = DEFAULT_TERMUX_SCRIPT,
 )
+
+const val DEFAULT_BRAIN_URL = "http://127.0.0.1:8081/v1"
+const val DEFAULT_TERMUX_SCRIPT = "/data/data/com.termux/files/home/bin/phone-ai.sh"
 
 /**
  * Keeps settings in SharedPreferences, every value encrypted with AES-GCM
@@ -49,6 +61,11 @@ class SettingsStore(context: Context) {
             gatewayToken = g("gateway_token"),
             faithUrl = g("faith_url"),
             units = if (g("units") == "metric") Units.METRIC else Units.US,
+            brainOn = g("brain_on") == "1",
+            brainUrl = g("brain_url").ifEmpty { DEFAULT_BRAIN_URL },
+            brainKey = g("brain_key"),
+            brainModel = g("brain_model"),
+            termuxScript = g("termux_script").ifEmpty { DEFAULT_TERMUX_SCRIPT },
         )
     }
 
@@ -66,6 +83,11 @@ class SettingsStore(context: Context) {
         p("gateway_token", s.gatewayToken.trim())
         p("faith_url", s.faithUrl.trim())
         p("units", if (s.units == Units.METRIC) "metric" else "us")
+        p("brain_on", if (s.brainOn) "1" else "")
+        p("brain_url", s.brainUrl.trim())
+        p("brain_key", s.brainKey.trim())
+        p("brain_model", s.brainModel.trim())
+        p("termux_script", s.termuxScript.trim())
         e.apply()
     }
 

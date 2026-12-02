@@ -10,6 +10,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,6 +35,10 @@ fun AtlasScreen(model: DashModel, padding: PaddingValues) {
     val fob by model.fob.collectAsStateWithLifecycle()
     val msg by model.fobMsg.collectAsStateWithLifecycle()
     val tiltMsg by model.tiltMsg.collectAsStateWithLifecycle()
+    val brainStatus by model.brainStatus.collectAsStateWithLifecycle()
+    val brainChat by model.brainChat.collectAsStateWithLifecycle()
+    val brainBusy by model.brainBusy.collectAsStateWithLifecycle()
+    var question by remember { mutableStateOf("") }
     val now = rememberNow()
     var confirm by remember { mutableStateOf<StartWay?>(null) }
     var confirmLevel by remember { mutableStateOf(false) }
@@ -44,6 +49,29 @@ fun AtlasScreen(model: DashModel, padding: PaddingValues) {
             InfoCard("Truck") {
                 Text(Atlas.linkWords(reports, now))
                 reports.lastVia?.let { Text("Reports ${it.words}", style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        item {
+            InfoCard("Ask the truck (this phone's model)") {
+                if (settings.brainOn) Text("Offline brain: $brainStatus", style = MaterialTheme.typography.bodySmall)
+                brainChat.takeLast(4).forEach { m ->
+                    Text(if (m.role == "user") "You: ${m.content}" else m.content,
+                        style = if (m.role == "user") MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyMedium)
+                }
+                OutlinedTextField(
+                    value = question,
+                    onValueChange = { question = it },
+                    label = { Text("Question") },
+                    placeholder = { Text("Why is the engine light on?") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = { model.askTruck(question); question = "" },
+                    enabled = !brainBusy && question.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(if (brainBusy) "Thinking..." else "Ask") }
+                if (brainBusy) StatusText("The phone's model is answering. It can take up to a minute")
             }
         }
         val alerts = reports.sortedAlerts
