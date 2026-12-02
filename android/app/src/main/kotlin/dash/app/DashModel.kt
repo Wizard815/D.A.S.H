@@ -15,6 +15,7 @@ import dash.core.FobCommand
 import dash.core.FobStatus
 import dash.core.Gateway
 import dash.core.Glance
+import dash.core.Lights
 import dash.core.Nonce
 import dash.core.RemoteStart
 import dash.core.ReportStore
@@ -103,6 +104,7 @@ class DashModel(app: Application) : AndroidViewModel(app) {
     fun pause() {
         poller?.cancel()
         poller = null
+        stopCam()
     }
 
     fun refreshAll() {
@@ -187,6 +189,52 @@ class DashModel(app: Application) : AndroidViewModel(app) {
                 is ApiResult.Err -> r.words
             }
         }
+    }
+
+    /** truckd's answer to the last light change, with when it came (phone ms). */
+    private val _lightsReply = MutableStateFlow<Pair<Long, Lights>?>(null)
+    val lightsReply: StateFlow<Pair<Long, Lights>?> = _lightsReply.asStateFlow()
+    private val _lightsMsg = MutableStateFlow("")
+    val lightsMsg: StateFlow<String> = _lightsMsg.asStateFlow()
+
+    /** Lights: truckd keeps the rules (speed lock, parked timer) and says why it refused. */
+    fun setLight(ch: Int, on: Boolean, level: Int?) {
+        viewModelScope.launch {
+            _lightsMsg.value = "Sending..."
+            when (val r = withContext(Dispatchers.IO) { atlas().setLight(ch, on, level) }) {
+                is ApiResult.Ok -> {
+                    _lightsReply.value = System.currentTimeMillis() to r.value
+                    _lightsMsg.value = ""
+                }
+                is ApiResult.Err -> _lightsMsg.value = r.words
+            }
+        }
+    }
+
+    private val _cam = MutableStateFlow(Fetched<ByteArray>())
+    val cam: StateFlow<Fetched<ByteArray>> = _cam.asStateFlow()
+    private var camJob: Job? = null
+
+    /** Fetches snapshots of one trail cam over and over until [stopCam]. */
+    fun watchCam(id: String) {
+        camJob?.cancel()
+        _cam.value = Fetched(busy = true)
+        camJob = viewModelScope.launch {
+            while (isActive) {
+                val r = withContext(Dispatchers.IO) { atlas().camSnapshot(id, 640) }
+                _cam.value = when (r) {
+                    is ApiResult.Ok -> Fetched(r.value, via = r.path.words)
+                    is ApiResult.Err -> _cam.value.copy(error = r.words, busy = false)
+                }
+                // A few a second near the truck; slower through the gateway or after an error.
+                delay(if (r is ApiResult.Ok && r.path == dash.core.Path.LOCAL) 300 else 2000)
+            }
+        }
+    }
+
+    fun stopCam() {
+        camJob?.cancel()
+        camJob = null
     }
 
     /** Remote start over Bluetooth to the Atlas bridge, for when there's no Wi-Fi. */

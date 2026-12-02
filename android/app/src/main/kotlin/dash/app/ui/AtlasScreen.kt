@@ -114,6 +114,7 @@ fun AtlasScreen(model: DashModel, padding: PaddingValues) {
                 StatusText(tiltMsg)
             }
         }
+        atlasMoreItems(model, reports, settings.units, now)
         val codes = Atlas.codes(reports)
         item {
             InfoCard("Codes", flag = if (codes.isNotEmpty()) "Check engine" else "") {

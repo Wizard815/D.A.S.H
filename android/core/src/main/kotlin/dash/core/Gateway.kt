@@ -11,12 +11,19 @@ import kotlinx.serialization.json.JsonObject
  * - `GET  /api/v1/atlas/fob`  → truckd's `GET /api/fob`, as is
  * - `POST /api/v1/atlas/fob`  `{c,nonce,exp}` → truckd's `POST /api/cmd/fob`
  * - `POST /api/v1/atlas/tilt/level` → truckd's `POST /api/tilt/level`
+ * - `POST /api/v1/atlas/lights` `{ch,on,lvl?}` → truckd's `POST /api/lights`
+ * - `GET  /api/v1/atlas/cam/<id>.jpg?w=` → truckd's `GET /api/cam/<id>.jpg`
  * - `GET  /api/v1/titan/glance` → T.I.T.A.N's `GET /api/glance`, as is
  *
  * Every call carries `Authorization: Bearer <gateway token>`. The gateway
  * holds its own truckd and T.I.T.A.N tokens; the phone's never leave it.
  */
-class Gateway(url: String, private val token: String, private val http: Http) : AtlasOwner, TitanBoard, ReportFeed {
+class Gateway(
+    url: String,
+    private val token: String,
+    private val http: Http,
+    private val bytes: BytesHttp = UrlConnectionBytes(),
+) : AtlasOwner, TitanBoard, ReportFeed {
     val base: String = url.trim().trimEnd('/')
 
     init {
@@ -48,6 +55,15 @@ class Gateway(url: String, private val token: String, private val http: Http) : 
         val r = http.send("POST", "$base/api/v1/atlas/tilt/level", token, "{}")
         if (r.code != 200 && r.code != 204) return ApiResult.Err(errorWords(r, "The gateway"), r.code)
         return ApiResult.Ok("$LEVEL_DONE (through the gateway)", Path.GATEWAY)
+    }
+
+    override fun setLight(ch: Int, on: Boolean, level: Int?): ApiResult<Lights> =
+        lightsReply(http.send("POST", "$base/api/v1/atlas/lights", token, lightBody(ch, on, level)), "The gateway", Path.GATEWAY)
+
+    override fun camSnapshot(id: String, width: Int): ApiResult<ByteArray> {
+        if (!camIdOk(id)) return ApiResult.Err("Odd camera name", 0, noReply = false)
+        val (code, body) = bytes.get("$base/api/v1/atlas/cam/$id.jpg?w=$width", token, SNAPSHOT_MAX)
+        return snapshotReply(code, body, "The gateway", Path.GATEWAY)
     }
 
     override fun glance(): ApiResult<Glance> {

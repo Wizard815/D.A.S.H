@@ -36,6 +36,8 @@ data class Reports(
     val alerts: Map<String, Alert> = emptyMap(),
     /** Plain words for check-engine codes, from `dtx` frames. */
     val codeWords: Map<String, String> = emptyMap(),
+    /** Meshtastic nodes by id, from `node` frames (the 16 newest). */
+    val nodes: Map<String, MeshNode> = emptyMap(),
     val lastVia: Via? = null,
 ) {
     fun frame(m: String, t: String): Frame? = latest[m]?.get(t)
@@ -66,6 +68,7 @@ class ReportStore(private val clock: () -> Long = System::currentTimeMillis) {
         _state.update { r ->
             var alerts = r.alerts
             var words = r.codeWords
+            var nodes = r.nodes
             when {
                 f.m == "atlas" && f.t == "alert" -> {
                     val id = f.str("id")
@@ -82,6 +85,7 @@ class ReportStore(private val clock: () -> Long = System::currentTimeMillis) {
                         ))
                     }
                 }
+                f.m == "atlas" && f.t == "node" -> MeshNode.from(f)?.let { nodes = MeshNode.put(nodes, it) }
                 f.m == "atlas" && f.t == "dtx" -> {
                     val c = f.str("c")
                     val d = f.str("d")
@@ -96,6 +100,7 @@ class ReportStore(private val clock: () -> Long = System::currentTimeMillis) {
                 lastType = r.lastType + (f.m to f.t),
                 alerts = alerts,
                 codeWords = words,
+                nodes = nodes,
                 lastVia = via,
             )
         }
