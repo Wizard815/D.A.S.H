@@ -28,6 +28,10 @@ The screen has three cards (Truck, House, Reserve) with volts, percent and an
 31 h left`, or `Reserve pack 40%: shutting down soon`, which counts as needing
 a look.
 
+In emergency mode (`em` 1) it says `EMERGENCY: reserve 9%, about 14 h left`
+in red. How it works and how to turn it on: [atlas.md](atlas.md), "Emergency
+mode".
+
 ## Lights
 
 Up to 8 channels from the light module (light bar, ditch, rock and amber

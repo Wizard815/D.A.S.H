@@ -13,6 +13,11 @@ import javax.crypto.spec.SecretKeySpec
  * key (64 hex). tools/atlas-sign.sh makes the same request.
  */
 object RemoteStart {
+    const val START = "remote_start"
+
+    /** Emergency mode on, with the Pi off (A.T.L.A.S docs/power.md). */
+    const val EMERGENCY = "emergency"
+
     /** The bridge refuses `exp` more than 120 s ahead. */
     const val MAX_AHEAD_S = 120L
 
@@ -21,25 +26,26 @@ object RemoteStart {
 
     fun keyValid(hex: String): Boolean = hex.length == 64 && hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
 
-    /** Lower-case hex HMAC-SHA256 of `remote_start|nonce|exp`. */
-    fun sign(keyHex: String, nonce: String, exp: Long): String {
+    /** Lower-case hex HMAC-SHA256 of `<what>|nonce|exp` (`remote_start` or `emergency`). */
+    fun sign(keyHex: String, nonce: String, exp: Long, what: String = START): String {
         require(keyValid(keyHex)) { "the start key must be 64 hex characters" }
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(hexToBytes(keyHex), "HmacSHA256"))
-        val out = mac.doFinal("remote_start|$nonce|$exp".toByteArray(Charsets.UTF_8))
+        val out = mac.doFinal("$what|$nonce|$exp".toByteArray(Charsets.UTF_8))
         return out.joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     /** The JSON to write to the bridge's command characteristic. */
-    fun request(keyHex: String, nowS: Long, aheadS: Long = DEFAULT_AHEAD_S, nonce: String = Nonce.make(24)): String {
+    fun request(keyHex: String, nowS: Long, aheadS: Long = DEFAULT_AHEAD_S, nonce: String = Nonce.make(24), what: String = START): String {
+        require(what == START || what == EMERGENCY) { "only remote_start or emergency" }
         require(aheadS in 1..MAX_AHEAD_S) { "exp must be 1-120 s ahead" }
         require(Nonce.valid(nonce)) { "nonce must be 16-40 letters, digits, - or _" }
         val exp = nowS + aheadS
         return buildJsonObject {
-            put("c", "remote_start")
+            put("c", what)
             put("nonce", nonce)
             put("exp", exp)
-            put("sig", sign(keyHex, nonce, exp))
+            put("sig", sign(keyHex, nonce, exp, what))
         }.toString()
     }
 

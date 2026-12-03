@@ -23,7 +23,7 @@ constexpr double kPi = 3.14159265358979323846;
 double rad(double d) { return d * kPi / 180.0; }
 }  // namespace
 
-AtlasPowerSys::AtlasPowerSys() : tv(NAN), hv(NAN), hsoc(NAN), hin(NAN), hout(NAN), hh(NAN), rv(NAN), rsoc(NAN) {}
+AtlasPowerSys::AtlasPowerSys() : tv(NAN), hv(NAN), hsoc(NAN), hin(NAN), hout(NAN), hh(NAN), rv(NAN), rsoc(NAN), eh(NAN) {}
 MeshNode::MeshNode() : snr(NAN) {}
 
 // ---------- power ----------
@@ -44,6 +44,8 @@ bool parsePowerSys(const char* json, size_t len, uint32_t now, AtlasPowerSys& p)
   o.rsoc = num(doc["rsoc"]);
   int w = doc["w"] | 0;
   o.warn = w >= 3 ? 3 : w >= 2 ? 2 : 0;
+  o.em = (doc["em"] | 0) != 0;
+  o.eh = num(doc["eh"]);
   o.atMs = now;
   o.have = true;
   p = o;
@@ -62,9 +64,14 @@ const char* powerSourceWords(const char* src) {
 }
 
 void powerSummary(const AtlasPowerSys& p, char* buf, size_t n, bool* att) {
-  bool a = p.warn >= 2 || !strcmp(p.src, "reserve");
+  bool a = p.warn >= 2 || !strcmp(p.src, "reserve") || p.em;
   if (!p.have) {
     snprintf(buf, n, "Not heard yet");
+  } else if (p.em) {
+    char soc[12] = "", left[20] = "";
+    if (!isnan(p.rsoc)) snprintf(soc, sizeof soc, " %d%%", (int)lroundf(p.rsoc));
+    if (!isnan(p.eh) && p.eh > 0) snprintf(left, sizeof left, ", about %d h left", (int)lroundf(p.eh));
+    snprintf(buf, n, "EMERGENCY: reserve%s%s", soc, left);
   } else if (!strcmp(p.src, "reserve")) {
     if (isnan(p.rsoc)) snprintf(buf, n, "Reserve pack: shutting down soon");
     else snprintf(buf, n, "Reserve pack %d%%: shutting down soon", (int)lroundf(p.rsoc));

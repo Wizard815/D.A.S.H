@@ -18,6 +18,8 @@ struct AtlasPowerSys {
   char hn[16] = "";   // its name ("Jackery"); "" when none is connected
   float rv, rsoc;     // reserve pack
   uint8_t warn = 0;   // 0, 2 or 3
+  bool em = false;    // emergency mode: running the reserve below the usual shutdown
+  float eh;           // emergency: hours left at the check-in rate
   uint32_t atMs = 0;
   bool have = false;
   AtlasPowerSys();

@@ -726,6 +726,11 @@ void test_atlas_power_sys() {
   TEST_ASSERT_TRUE(parsePowerSys(none, strlen(none), 25, p));
   TEST_ASSERT_FALSE(houseConnected(p));
   TEST_ASSERT_EQUAL_STRING("On the truck battery (engine running)", powerSourceWords("truck"));
+  const char* em = "{\"m\":\"atlas\",\"t\":\"power\",\"src\":\"reserve\",\"rsoc\":9,\"em\":1,\"eh\":14,\"w\":3}";
+  TEST_ASSERT_TRUE(parsePowerSys(em, strlen(em), 26, p));
+  powerSummary(p, b, sizeof b, &att);
+  TEST_ASSERT_EQUAL_STRING("EMERGENCY: reserve 9%, about 14 h left", b);
+  TEST_ASSERT_TRUE(att);
   const char* other = "{\"m\":\"atlas\",\"t\":\"pwr\",\"v\":12}";
   TEST_ASSERT_FALSE(parsePowerSys(other, strlen(other), 30, p));
 }

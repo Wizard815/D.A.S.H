@@ -23,6 +23,11 @@ class AtlasMoreTest {
         store.accept("""{"m":"atlas","t":"power","src":"reserve","tv":12.1,"hin":0,"hout":0,"hn":"Jackery","rv":13,"rsoc":40,"w":0}""", Via.BLE)
         assertEquals("Reserve pack 40%: shutting down soon" to true, AtlasPower.summary(store.state.value))
         assertEquals("Not connected", AtlasPower.lines(store.state.value)[1].value)
+        store.accept("""{"m":"atlas","t":"power","src":"reserve","rsoc":9,"em":1,"eh":14,"w":3}""", Via.BLE)
+        assertEquals("EMERGENCY: reserve 9%, about 14 h left" to true, AtlasPower.summary(store.state.value))
+        val req = RemoteStart.request("ab".repeat(32), 1_000, nonce = "abcdefghijklmnop", what = RemoteStart.EMERGENCY)
+        assertTrue(req.contains("\"c\":\"emergency\""))
+        assertEquals(RemoteStart.sign("ab".repeat(32), "abcdefghijklmnop", 1_090, RemoteStart.EMERGENCY), req.substringAfter("\"sig\":\"").substringBefore("\""))
     }
 
     @Test

@@ -90,9 +90,16 @@ void PowerMod::draw(uint32_t, bool full) {
     return;
   }
   const char* src = p_.src;
-  uint16_t fg = !strcmp(src, "reserve") || p_.warn >= 3 ? BAD : p_.warn >= 2 ? GOLD : GOOD;
+  uint16_t fg = !strcmp(src, "reserve") || p_.warn >= 3 || p_.em ? BAD : p_.warn >= 2 ? GOLD : GOOD;
   char cut[64];
-  fit(cut, sizeof cut, dash::powerSourceWords(src), 2, W - 32);
+  if (p_.em) {
+    // Emergency mode: Atlas wakes briefly on the reserve below the usual shutdown.
+    char line[64];
+    dash::powerSummary(p_, line, sizeof line, nullptr);
+    fit(cut, sizeof cut, line, 2, W - 32);
+  } else {
+    fit(cut, sizeof cut, dash::powerSourceWords(src), 2, W - 32);
+  }
   text(cut, 16, kY0, 2, fg);
   int y = kY0 + 24, h = 92;
   char a[72], b[72], v[12];

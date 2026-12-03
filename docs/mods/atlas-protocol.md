@@ -46,7 +46,7 @@ Atlas mod hands these to them.
 
 | `t` | Fields | When |
 | --- | --- | --- |
-| `power` | `src` the supply running Atlas now: `truck` (engine running only), `house` (the external battery or power station) or `reserve` (Atlas's own pack, to shut down); `run` 0/1 engine; `tv` truck volts; `hv` house volts (left out with nothing plugged in); `hsoc` house %; `hin` / `hout` house watts in (solar, charger) and out; `hh` hours left; `hn` its name (up to 16); `rv`, `rsoc` reserve; `w` 0, 2 or 3 | every 10 s and on change |
+| `power` | `src` the supply running Atlas now: `truck` (engine running only), `house` (the external battery or power station) or `reserve` (Atlas's own pack, to shut down); `run` 0/1 engine; `tv` truck volts; `hv` house volts (left out with nothing plugged in); `hsoc` house %; `hin` / `hout` house watts in (solar, charger) and out; `hh` hours left; `hn` its name (up to 16); `rv`, `rsoc` reserve; `w` 0, 2 or 3; `em` 1 in emergency mode, with `eh` its hours left | every 10 s and on change |
 | `lights` | `n` names (up to 8), `on` 0/1 each, `lvl` 0 to 100 each, or `null` for on/off-only channels; `lock` why a channel is held off, in words | on change |
 | `cams` | `c` list of `[id, name]`; ids are `[a-z0-9_-]` | when cameras come and go |
 | `water` | up to 4 tanks: `n` names (up to 12), `l` litres, `cap` capacity in litres, `c` °C or `null`, `dl` days left at the last day's use or `null`; `w` 0, 2 or 3 | every minute and on change |
@@ -79,7 +79,8 @@ Over truckd's HTTP API with the owner token:
 | `hi` | the bridge says its MAC when it starts |
 | `fob` | truckd to bridge: press now (`a` start, lock, unlock_driver, unlock_all). Bridge to truckd: what it did (`a`, `via` app / ble / schedule, `ok`, `msg`, `ts`) |
 | `sched` | truckd to bridge: the start schedule (`e`, `skip`, `until`, `off`); answered with `ok` and `n`. See [atlas.md](atlas.md), "The fob" |
-| `off` | bridge to truckd: please shut down. `why` is `acc` (ignition off 60 s), `lowbatt` (reserve pack under `BRIDGE_LOWBATT_SOC`) or `done` (a wake the bridge made is over). truckd answers with `bye` and halts; the bridge cuts the 5 V buck 10 s after the awake pin drops. |
+| `off` | bridge to truckd: please shut down. `why` is `acc` (ignition off 60 s), `lowbatt` (reserve pack under `BRIDGE_LOWBATT_SOC`, or at the floor in emergency mode) or `done` (a wake the bridge made is over). truckd answers with `bye` and halts; the bridge cuts the 5 V buck 10 s after the awake pin drops. |
+| `emerg` | truckd to bridge: emergency mode `on` 1 or 0, `floor` % (3), `every_min` (30), `awake_min` (2). The bridge answers with `on`, `floor` and `every_min` as it keeps them. See [atlas.md](atlas.md), "Emergency mode" |
 
 ## Owner tools (not on these frames)
 

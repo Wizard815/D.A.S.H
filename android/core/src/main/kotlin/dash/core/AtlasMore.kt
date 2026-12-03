@@ -30,8 +30,11 @@ object AtlasPower {
     fun summary(r: Reports): Pair<String, Boolean>? {
         val f = r.frame("atlas", "power") ?: return null
         val src = f.str("src")
-        val look = (f.long("w") ?: 0) >= 2 || src == "reserve"
+        val em = f.long("em") == 1L
+        val look = (f.long("w") ?: 0) >= 2 || src == "reserve" || em
         val text = when {
+            em -> "EMERGENCY: reserve" + (f.num("rsoc")?.let { " ${it.roundToInt()}%" } ?: "") +
+                (f.num("eh")?.takeIf { it > 0 }?.let { ", about ${it.roundToInt()} h left" } ?: "")
             src == "reserve" -> f.num("rsoc")?.let { "Reserve pack ${it.roundToInt()}%: shutting down soon" }
                 ?: "Reserve pack: shutting down soon"
             houseConnected(f) -> buildString {
