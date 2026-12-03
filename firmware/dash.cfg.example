@@ -1,0 +1,9 @@
+# Copy to the SD card's top folder as dash.cfg. One setting per line.
+# These win over include/secrets.h, so a prebuilt DASH joins your Wi-Fi.
+wifi_ssid=your-network
+wifi_pass=your-password
+# Atlas's truck Wi-Fi (optional). DASH tries home first, then this.
+truck_ssid=
+truck_pass=
+# Time zone (POSIX). US Eastern:
+tz=EST5EDT,M3.2.0,M11.1.0
