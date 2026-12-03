@@ -15,6 +15,8 @@
 
 using namespace gfx;
 
+SPIClass sdSpi(VSPI);  // also read by devcfg.cpp for /dash.cfg
+
 namespace {
 constexpr char kDir[] = "/share";
 constexpr char kSsid[] = "DASH-Share";
@@ -24,7 +26,6 @@ constexpr int kMaxGuests = 4;
 constexpr char kSyncLedger[] = "/.dash-atlas-synced";  // outside /share: never listed
 constexpr uint32_t kSyncCheckMs = 60000, kSyncRetryMs = 5UL * 60UL * 1000UL, kSyncReplyMs = 30000;
 
-SPIClass sdSpi(VSPI);
 WebServer server(80);
 FilesLink* self = nullptr;
 File upload;

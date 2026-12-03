@@ -14,6 +14,8 @@
 #include "fob.h"
 #include "mod.h"
 #include "report.h"
+#include "cfgline.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -1141,8 +1143,25 @@ void test_report_summary_gate() {
   TEST_ASSERT_TRUE(w.offer("b", 0x00002000u + 10000));
 }
 
+void test_cfg_line() {
+  char k[16], v[24];
+  TEST_ASSERT_TRUE(dash::parseCfgLine("  wifi_ssid = My Home \r\n", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_EQUAL_STRING("wifi_ssid", k);
+  TEST_ASSERT_EQUAL_STRING("My Home", v);
+  TEST_ASSERT_TRUE(dash::parseCfgLine("wifi_pass=a#b=c", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_EQUAL_STRING("a#b=c", v);
+  TEST_ASSERT_TRUE(dash::parseCfgLine("truck_pass=", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_EQUAL_STRING("", v);
+  TEST_ASSERT_FALSE(dash::parseCfgLine("# wifi_ssid=x", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_FALSE(dash::parseCfgLine("   ", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_FALSE(dash::parseCfgLine("no equals", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_FALSE(dash::parseCfgLine("=x", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_FALSE(dash::parseCfgLine("k=this value is far too long for it", k, sizeof k, v, sizeof v));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_cfg_line);
   RUN_TEST(test_battery_ends);
   RUN_TEST(test_battery_interpolates);
   RUN_TEST(test_battery_never_rises_as_voltage_falls);
