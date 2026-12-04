@@ -6,7 +6,7 @@ check and the family's projects), **Atlas**, the truck homelab
 ([atlas.md](atlas.md)), **T.I.T.A.N**, the homelab status board
 ([titan.md](titan.md)), and **Home Assistant**, a few entities and alerts
 ([ha.md](ha.md)). Four more ride on Atlas: **Power**, **Lights**, **Cams**,
-**Mesh** and **Water** ([atlas-more.md](atlas-more.md)). Overseer and Argos fit the same shape.
+**Mesh** and **Water** ([atlas-more.md](atlas-more.md)). **Brain** asks the truck brain on the phone ([brain.md](brain.md)). Overseer and Argos fit the same shape.
 The DASH phone app (planned) carries the same mods, so there is one app for
 DASH and its mods; FAITH stays its own server and family app.
 

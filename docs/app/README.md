@@ -30,6 +30,10 @@ Code: [`android/`](../../android). Version 0.1, not yet run on a phone.
     second on the truck Wi-Fi, every 2 s through the gateway); mesh friends
     with distance, direction and when they last pinged. Tap one to open it in
     a map app (OsmAnd or Organic Maps work offline).
+  - **Ask the truck**: questions answered by this phone's own model, with
+    read-only truck tools. With **Offline truck brain** on, DASH, S.C.R.E.E.N
+    and voice can ask it through truckd when home can't be reached. See
+    [offline-brain.md](offline-brain.md).
 - **T.I.T.A.N**: `GET <url>/api/glance` with the glance token: counts, what's
   down and why, every service. Read-only.
 - **FAITH**: whether FAITH answers (`/api/health`) and a link to open it.

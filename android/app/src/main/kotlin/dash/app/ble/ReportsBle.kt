@@ -51,8 +51,39 @@ class ReportsBle(private val ctx: Context, private val onFrame: (String) -> Unit
         if (gatt == null && !scanning) scan()
     }
 
+    /** Brain mod answers waiting to go to DASH, one write at a time. */
+    private val outbox = ArrayDeque<String>()
+    private var writing = false
+
+    /** Send frames to DASH (Brain mod answers). Dropped if DASH isn't connected or its firmware has no Brain mod. */
+    fun send(frames: List<String>) {
+        main.post {
+            if (gatt == null) return@post
+            outbox.addAll(frames)
+            if (!writing) writeNext()
+        }
+    }
+
+    private fun writeNext() {
+        val g = gatt ?: run { outbox.clear(); writing = false; return }
+        val ch = g.getService(BleIds.REPORTS_SERVICE)?.getCharacteristic(BleIds.BRAIN_ANSWERS)
+        val next = outbox.removeFirstOrNull()
+        if (ch == null || next == null) { outbox.clear(); writing = false; return }
+        writing = true
+        val bytes = next.toByteArray(Charsets.UTF_8)
+        val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            g.writeCharacteristic(ch, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            run { ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT; ch.value = bytes; g.writeCharacteristic(ch) }
+        }
+        if (!ok) { outbox.clear(); writing = false }
+    }
+
     fun stop() {
         wanted = false
+        outbox.clear()
+        writing = false
         main.removeCallbacksAndMessages(null)
         unregisterBond()
         stopScan()
@@ -197,6 +228,10 @@ class ReportsBle(private val ctx: Context, private val onFrame: (String) -> Unit
                 _state.value = LinkState(false, "$name refused the subscription ($status). Pair with DASH and try again")
                 g.disconnect()
             }
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
+            if (ch.uuid == BleIds.BRAIN_ANSWERS) main.post { if (status == BluetoothGatt.GATT_SUCCESS) writeNext() else { outbox.clear(); writing = false } }
         }
 
         override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray) {

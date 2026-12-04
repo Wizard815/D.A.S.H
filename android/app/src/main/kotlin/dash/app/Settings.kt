@@ -26,7 +26,34 @@ data class Settings(
     /** FAITH's address, for its status card. */
     val faithUrl: String = "",
     val units: Units = Units.US,
+    /** The offline truck brain (docs/app/offline-brain.md): answer DASH, S.C.R.E.E.N and voice with this phone's model. */
+    val brainOn: Boolean = false,
+    /** llama-server in Termux (OpenAI API). */
+    val brainUrl: String = DEFAULT_BRAIN_URL,
+    val brainKey: String = "",
+    /** Only a label for truckd; llama-server answers with whatever it loaded. */
+    val brainModel: String = "",
+    /** The Termux script that starts (arg "start") and stops (arg "stop") the model. */
+    val termuxScript: String = DEFAULT_TERMUX_SCRIPT,
+    /** whisper-server in Termux, for spoken questions. */
+    val whisperUrl: String = DEFAULT_WHISPER_URL,
+    /** Argos at home (OpenAI API), tried first. Empty: skipped. */
+    val homeBrainUrl: String = "",
+    val homeBrainKey: String = "",
+    val homeBrainModel: String = "",
+    /** A cloud API over the phone's 4G, the emergency way out. Off by default. */
+    val cloudOn: Boolean = false,
+    val cloudUrl: String = DEFAULT_CLOUD_URL,
+    val cloudKey: String = "",
+    val cloudModel: String = "",
+    val cloudSeesPosition: Boolean = false,
 )
+
+const val DEFAULT_WHISPER_URL = "http://127.0.0.1:8080"
+const val DEFAULT_CLOUD_URL = "https://openrouter.ai/api/v1"
+
+const val DEFAULT_BRAIN_URL = "http://127.0.0.1:8081/v1"
+const val DEFAULT_TERMUX_SCRIPT = "/data/data/com.termux/files/home/bin/phone-ai.sh"
 
 /**
  * Keeps settings in SharedPreferences, every value encrypted with AES-GCM
@@ -49,6 +76,20 @@ class SettingsStore(context: Context) {
             gatewayToken = g("gateway_token"),
             faithUrl = g("faith_url"),
             units = if (g("units") == "metric") Units.METRIC else Units.US,
+            brainOn = g("brain_on") == "1",
+            brainUrl = g("brain_url").ifEmpty { DEFAULT_BRAIN_URL },
+            brainKey = g("brain_key"),
+            brainModel = g("brain_model"),
+            termuxScript = g("termux_script").ifEmpty { DEFAULT_TERMUX_SCRIPT },
+            whisperUrl = g("whisper_url").ifEmpty { DEFAULT_WHISPER_URL },
+            homeBrainUrl = g("home_brain_url"),
+            homeBrainKey = g("home_brain_key"),
+            homeBrainModel = g("home_brain_model"),
+            cloudOn = g("cloud_on") == "1",
+            cloudUrl = g("cloud_url").ifEmpty { DEFAULT_CLOUD_URL },
+            cloudKey = g("cloud_key"),
+            cloudModel = g("cloud_model"),
+            cloudSeesPosition = g("cloud_position") == "1",
         )
     }
 
@@ -66,6 +107,20 @@ class SettingsStore(context: Context) {
         p("gateway_token", s.gatewayToken.trim())
         p("faith_url", s.faithUrl.trim())
         p("units", if (s.units == Units.METRIC) "metric" else "us")
+        p("brain_on", if (s.brainOn) "1" else "")
+        p("brain_url", s.brainUrl.trim())
+        p("brain_key", s.brainKey.trim())
+        p("brain_model", s.brainModel.trim())
+        p("termux_script", s.termuxScript.trim())
+        p("whisper_url", s.whisperUrl.trim())
+        p("home_brain_url", s.homeBrainUrl.trim())
+        p("home_brain_key", s.homeBrainKey.trim())
+        p("home_brain_model", s.homeBrainModel.trim())
+        p("cloud_on", if (s.cloudOn) "1" else "")
+        p("cloud_url", s.cloudUrl.trim())
+        p("cloud_key", s.cloudKey.trim())
+        p("cloud_model", s.cloudModel.trim())
+        p("cloud_position", if (s.cloudSeesPosition) "1" else "")
         e.apply()
     }
 
