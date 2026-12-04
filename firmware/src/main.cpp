@@ -10,6 +10,7 @@
 #include "hw.h"
 #include "mod.h"
 #include "mods/mods.h"
+#include "devcfg.h"
 #include "net.h"
 #include "settings.h"
 #include "ui.h"
@@ -39,6 +40,7 @@ void setup() {
   hw::begin();
   settings::begin();
   hw::sampleBattery();
+  devcfg::load();  // Wi-Fi from /dash.cfg on the SD card, if there is one
 
   files.enabled = settings::linkEnabled(files.name(), true);
   links.add(&files);

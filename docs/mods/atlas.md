@@ -199,6 +199,27 @@ The bridge is the Pi's power switch; there's no Witty Pi.
   average instead of 10 uA (measure yours). Use a C3 board with an antenna
   connector and put the antenna on a window.
 
+### Emergency mode
+
+Below the 15 % shutdown, Atlas can stay reachable: the bridge turns the Pi on
+for a short check-in every 30 min until the reserve pack is at 3 %.
+
+- Turn it on from truckd (`POST /api/emergency`, which sends
+  `{"m":"atlas","t":"emerg","on":1,"floor":3,"every_min":30,"awake_min":2}`
+  on the UART), from the DASH phone app over Bluetooth (Power card,
+  "Emergency mode over Bluetooth...", tap twice), or with the Pi off by holding
+  the box button 10 s, when it's wired to the bridge (`BRIDGE_BUTTON_PIN`).
+- While it's on, there's no `lowbatt` off request at 15 % and no sync wakes.
+  Each check-in turns the Pi on, then asks it off with `done` after `awake_min`.
+- At `floor` the bridge sends `off` `lowbatt` and stops waking the Pi.
+- It ends when the truck charges Atlas: the ignition comes on, or truckd's
+  `pwr` frame says `chg` 1. It's kept in RTC memory, so a power cut ends it too.
+- DASH shows "EMERGENCY: reserve 9%, about 14 h left" from the `power` frame's
+  `em` and `eh`.
+- The Bluetooth command is signed like a remote start, with `c` `emergency`
+  and `sig` the HMAC of `emergency|<nonce>|<exp>`. Status says
+  `ok: emergency mode on`. `tools/atlas-sign.sh <key> 90 emergency` makes one.
+
 ### The fob
 
 A spare key fob, programmed to the truck, wired to the bridge: one PC817

@@ -38,6 +38,7 @@ import dash.core.Reports
 import dash.core.Units
 import dash.core.ageWords
 import dash.core.cams
+import kotlin.math.roundToInt
 
 /**
  * The Atlas add-on mods on the phone: Power, Lights, Cams and Mesh
@@ -45,11 +46,15 @@ import dash.core.cams
  */
 fun LazyListScope.atlasMoreItems(model: DashModel, reports: Reports, units: Units, now: Long) {
     AtlasPower.summary(reports)?.let { (line, look) ->
+        item { PowerCard(model, reports, line, look) }
+    }
+    dash.core.Water.summary(reports, units)?.let { (line, look) ->
         item {
-            InfoCard("Power", flag = if (look) "Needs a look" else "") {
+            InfoCard("Water", flag = if (look) "Needs a look" else "") {
                 Text(line)
-                AtlasPower.lines(reports).forEach { l ->
-                    Fact(if (l.warn.isNotEmpty()) "${l.label} (in use)" else l.label, l.value)
+                dash.core.Water.tanks(reports.frame("atlas", "water")).forEach { t ->
+                    val extra = listOfNotNull(t.temp(units), t.daysLeft?.takeIf { it > 0 }?.let { "about ${it.roundToInt()} days" })
+                    Fact(t.name + if (extra.isNotEmpty()) " (${extra.joinToString(", ")})" else "", t.amount(units), if (t.freezing) "May freeze" else if (t.low) "Low" else "")
                 }
             }
         }
@@ -58,6 +63,35 @@ fun LazyListScope.atlasMoreItems(model: DashModel, reports: Reports, units: Unit
     val camList = cams(reports.frame("atlas", "cams"))
     if (camList.isNotEmpty()) item { CamsCard(model, camList) }
     if (reports.nodes.isNotEmpty()) item { MeshCard(reports, units, now) }
+}
+
+@Composable
+private fun PowerCard(model: DashModel, reports: Reports, line: String, look: Boolean) {
+    val msg by model.emergMsg.collectAsStateWithLifecycle()
+    var sure by remember { mutableStateOf(false) }
+    val em = reports.frame("atlas", "power")?.long("em") == 1L
+    InfoCard("Power", flag = if (em) "Emergency" else if (look) "Needs a look" else "") {
+        Text(line)
+        AtlasPower.lines(reports).forEach { l ->
+            Fact(if (l.warn.isNotEmpty()) "${l.label} (in use)" else l.label, l.value)
+        }
+        if (!em) {
+            OutlinedButton(
+                onClick = {
+                    if (sure) {
+                        sure = false
+                        model.bluetoothEmergency()
+                    } else sure = true
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text(if (sure) "Tap again: emergency mode on" else "Emergency mode over Bluetooth...") }
+            Text(
+                "Keeps Atlas reachable below the 15% shutdown: a short check-in every 30 min down to 3%. Ends when the truck charges it.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        StatusText(msg)
+    }
 }
 
 @Composable

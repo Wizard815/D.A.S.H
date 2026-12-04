@@ -5,6 +5,7 @@
 
 #include "backoff.h"
 #include "config.h"
+#include "devcfg.h"
 
 namespace net {
 
@@ -16,8 +17,8 @@ struct Network {
   const char* pass;
   const char* label;  // for the status line
 };
-const Network kNets[] = {{DASH_WIFI_SSID, DASH_WIFI_PASS, "Wi-Fi"}, {DASH_ATLAS_WIFI_SSID, DASH_ATLAS_WIFI_PASS, "truck Wi-Fi"}};
-int nNets() { return *DASH_ATLAS_WIFI_SSID ? 2 : 1; }
+Network kNets[2];
+int nNets() { return *kNets[1].ssid ? 2 : 1; }
 int cur = 0;
 char statusBuf[40] = "";
 
@@ -29,6 +30,8 @@ const char* status = "starting";
 }  // namespace
 
 void begin() {
+  kNets[0] = {devcfg::wifiSsid(), devcfg::wifiPass(), "Wi-Fi"};
+  kNets[1] = {devcfg::truckSsid(), devcfg::truckPass(), "truck Wi-Fi"};
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(false);  // we retry with backoff ourselves
   WiFi.setHostname("dash");
@@ -42,7 +45,7 @@ void loop(uint32_t now) {
   if (isUp && !wasUp) {
     retry.reset();
     snprintf(ipText, sizeof ipText, "%s", WiFi.localIP().toString().c_str());
-    configTzTime(DASH_TZ, DASH_NTP_SERVER);
+    configTzTime(devcfg::tz(), DASH_NTP_SERVER);
     snprintf(statusBuf, sizeof statusBuf, "on %s (%s)", kNets[cur].label, kNets[cur].ssid);
     status = statusBuf;
   }
@@ -59,7 +62,7 @@ void loop(uint32_t now) {
     // Allow 15 s to join, then wait out the backoff before the next attempt.
     // With two networks, the backoff only grows after both were tried.
     nextTry = now + 15000 + (cur == 0 ? retry.fail(esp_random() % 1000) : 0);
-    if (retry.failures() > 3) status = "can't join Wi-Fi: check secrets.h";
+    if (retry.failures() > 3) status = "can't join Wi-Fi: check dash.cfg";
     else status = cur == 0 ? "joining Wi-Fi" : "joining truck Wi-Fi";
   }
 }

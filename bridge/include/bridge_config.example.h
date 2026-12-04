@@ -27,6 +27,12 @@
 // A wake the bridge made (home sync, LTE sync, a start) asks truckd to shut
 // down after its sync ends, or after this many minutes at most.
 #define BRIDGE_AWAKE_MAX_MIN 30
+// The box button, if it's wired to the bridge too (to GND, pulled up): held
+// 10 s it turns on emergency mode with the Pi off. -1: not wired.
+// C3: GPIO 0-5 only; classic ESP32: an RTC pin (for example 33).
+#ifndef BRIDGE_BUTTON_PIN
+#define BRIDGE_BUTTON_PIN -1
+#endif
 
 // Pins, picked by the board you build for.
 #if CONFIG_IDF_TARGET_ESP32C3

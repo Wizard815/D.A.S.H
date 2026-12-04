@@ -6,6 +6,9 @@ builds; it has **not been flashed** yet.
 
 ## Build and flash
 
+**Just want to try it?** Flash the prebuilt file from the browser and put your
+Wi-Fi in `dash.cfg` on the SD card: [FLASHING.md](FLASHING.md).
+
 ```bash
 pip install platformio==6.1.18
 cd firmware
@@ -14,7 +17,7 @@ pio run -t upload && pio device monitor
 ```
 
 Without `include/secrets.h` it still builds, with the example values and a
-warning, so the device won't join your Wi-Fi.
+warning. `dash.cfg` on the SD card can still set the Wi-Fi and time zone.
 
 Tests for the pure logic run on your computer, no board needed:
 

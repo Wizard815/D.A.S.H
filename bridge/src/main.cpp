@@ -115,6 +115,12 @@
 #ifndef BRIDGE_AWAKE_MAX_MIN
 #define BRIDGE_AWAKE_MAX_MIN 30
 #endif
+// The box button, wired to the bridge (pulled up, the button pulls it low).
+// Held 10 s it turns on emergency mode without the Pi. -1: not wired.
+// C3: GPIO 0-5 only (it wakes the chip); classic ESP32: an RTC pin.
+#ifndef BRIDGE_BUTTON_PIN
+#define BRIDGE_BUTTON_PIN -1
+#endif
 
 namespace {
 constexpr size_t kFrameMax = 240;
@@ -124,7 +130,7 @@ constexpr uint32_t kStuckMs = 45UL * 60UL * 1000UL;  // asked to shut down, stil
 constexpr int64_t kBootTimeoutS = 300;      // turned on but never came up: turn it off again
 
 // Why the Pi is on (kept across sleep, for the off rules and the log).
-enum class Why : uint8_t { None, Home, Lte, Start, Acc, Fob, Unknown };
+enum class Why : uint8_t { None, Home, Lte, Start, Acc, Fob, Emergency, Unknown };
 const char* whyText(Why w) {
   switch (w) {
     case Why::Home: return "home";
@@ -132,6 +138,7 @@ const char* whyText(Why w) {
     case Why::Start: return "start";
     case Why::Acc: return "acc";
     case Why::Fob: return "fob";
+    case Why::Emergency: return "emergency";
     case Why::None: return "none";
     default: return "unknown";
   }
@@ -156,7 +163,12 @@ RTC_DATA_ATTR int64_t lastBleWake = -1000;
 RTC_DATA_ATTR bool powerOn = false;     // EN held high
 RTC_DATA_ATTR int64_t powerOnAt = 0;    // when it was turned on (RTC seconds)
 RTC_DATA_ATTR Why powerWhy = Why::None;
-RTC_DATA_ATTR int8_t lastSoc = -1;      // the reserve pack's charge from truckd's pwr frames; -1 unknown
+RTC_DATA_ATTR int8_t lastSoc = -1;
+// Emergency mode (A.T.L.A.S docs/power.md): below the usual shutdown, wake
+// the Pi briefly every few minutes until the floor, so you can still reach it.
+RTC_DATA_ATTR bool emergOn = false;
+RTC_DATA_ATTR uint8_t emergFloor = 3, emergEveryMin = 30, emergAwakeMin = 2;
+RTC_DATA_ATTR int64_t nextEmergAt = 0;      // the reserve pack's charge from truckd's pwr frames; -1 unknown
 
 int64_t nowS() {
   struct timeval tv;
@@ -218,6 +230,15 @@ void sleepNow(bool withTimer, uint32_t seconds) {
   rtc_gpio_pulldown_en((gpio_num_t)BRIDGE_AWAKE_PIN);
   esp_sleep_enable_ext0_wakeup((gpio_num_t)BRIDGE_AWAKE_PIN, 1);
 #endif
+#if BRIDGE_BUTTON_PIN >= 0
+#if CONFIG_IDF_TARGET_ESP32C3
+  esp_deep_sleep_enable_gpio_wakeup(1ULL << BRIDGE_BUTTON_PIN, ESP_GPIO_WAKEUP_GPIO_LOW);
+#else
+  rtc_gpio_pullup_en((gpio_num_t)BRIDGE_BUTTON_PIN);
+  rtc_gpio_pulldown_dis((gpio_num_t)BRIDGE_BUTTON_PIN);
+  esp_sleep_enable_ext1_wakeup(1ULL << BRIDGE_BUTTON_PIN, ESP_EXT1_WAKEUP_ALL_LOW);
+#endif
+#endif
   if (withTimer) esp_sleep_enable_timer_wakeup((uint64_t)seconds * 1000000ULL);
   Serial.flush();
   esp_deep_sleep_start();
@@ -251,7 +272,28 @@ void piOff(const char* because) {
   applyPower();
 }
 
-bool batteryLow() { return lastSoc >= 0 && lastSoc < BRIDGE_LOWBATT_SOC; }
+bool batteryLow() {
+  if (emergOn) return lastSoc >= 0 && lastSoc <= emergFloor;
+  return lastSoc >= 0 && lastSoc < BRIDGE_LOWBATT_SOC;
+}
+
+int clampInt(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+void setEmergency(bool on, int floor, int everyMin, int awakeMin, const char* from) {
+  if (on) {
+    emergFloor = (uint8_t)clampInt(floor, 1, BRIDGE_LOWBATT_SOC - 1);
+    emergEveryMin = (uint8_t)clampInt(everyMin, 5, 240);
+    emergAwakeMin = (uint8_t)clampInt(awakeMin, 1, 15);
+    if (!emergOn) nextEmergAt = 0;  // the first check-in now
+  }
+  if (emergOn != on) Serial.printf("emergency: %s (%s)\n", on ? "on" : "off", from);
+  emergOn = on;
+}
+
+// Charging (the key on, or truckd says the reserve is charging) ends it.
+void emergencyCharging(const char* why) {
+  if (emergOn) setEmergency(false, 0, 0, 0, why);
+}
 
 
 // ---------- clock ----------
@@ -525,11 +567,11 @@ bool hexKey(uint8_t out[32]) {
   return true;
 }
 
-bool sigOk(const char* nonce, long long exp, const char* sigHex) {
+bool sigOk(const char* what, const char* nonce, long long exp, const char* sigHex) {
   uint8_t key[32], mac[32];
   if (!hexKey(key) || strlen(sigHex) != 64) return false;
   char msg[96];
-  int n = snprintf(msg, sizeof msg, "remote_start|%s|%lld", nonce, exp);
+  int n = snprintf(msg, sizeof msg, "%s|%s|%lld", what, nonce, exp);
   const mbedtls_md_info_t* md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
   if (mbedtls_md_hmac(md, key, sizeof key, (const uint8_t*)msg, n, mac)) return false;
   uint8_t diff = 0;
@@ -541,12 +583,16 @@ bool sigOk(const char* nonce, long long exp, const char* sigHex) {
   return diff == 0;
 }
 
-// Checks a start request's signature. On success the start waits for the
-// BLE loop (pressing takes seconds; not in the BLE callback).
+// Checks a signed request: "remote_start" (pressed by the BLE loop, since
+// pressing takes seconds) or "emergency" (emergency mode on, no Pi needed).
+// Both sign "<c>|<nonce>|<exp>" with the start key.
+bool bleEmergency = false;  // the request just taken was "emergency"
 const char* takeStart(const char* json, size_t len) {
   JsonDocument doc;
   if (deserializeJson(doc, json, len)) return "refused: not JSON";
-  if (strcmp(doc["c"] | "", "remote_start")) return "refused: only remote_start";
+  const char* c = doc["c"] | "";
+  bool emerg = !strcmp(c, "emergency");
+  if (strcmp(c, "remote_start") && !emerg) return "refused: only remote_start or emergency";
   const char* nonce = doc["nonce"] | "";
   const char* sig = doc["sig"] | "";
   long long exp = doc["exp"] | 0LL;
@@ -554,7 +600,7 @@ const char* takeStart(const char* json, size_t len) {
   if (nl < 16 || nl > 40) return "refused: nonce must be 16-40 characters";
   for (const char* p = nonce; *p; p++)
     if (!isalnum((unsigned char)*p) && *p != '-' && *p != '_') return "refused: nonce has odd characters";
-  if (!sigOk(nonce, exp, sig)) return "refused: bad signature";
+  if (!sigOk(c, nonce, exp, sig)) return "refused: bad signature";
   if (clockSet) {
     int64_t now = nowS();
     if (exp < now) return "refused: expired; check the phone's clock";
@@ -563,9 +609,15 @@ const char* takeStart(const char* json, size_t len) {
   uint32_t f = fnv(nonce);
   for (uint32_t u : usedNonces)
     if (u == f) return "refused: already used";
+  if (emerg) {
+    usedNonces[usedAt++ % 8] = f;
+    bleEmergency = true;
+    return "ok";
+  }
   if (nowS() - lastBleWake < 60) return "busy: wait a minute between starts";
   usedNonces[usedAt++ % 8] = f;
   lastBleWake = nowS();
+  bleEmergency = false;
   return "ok";
 }
 
@@ -585,6 +637,13 @@ class CmdCb : public NimBLECharacteristicCallbacks {
     Serial.printf("ble: %s\n", answer);
     // A good request answers once the fob is pressed (or the start rules
     // refuse it), so the phone's first answer is the real one.
+    if (!strncmp(answer, "ok", 2) && bleEmergency) {
+      bleEmergency = false;
+      setEmergency(true, 3, 30, 2, "ble");
+      statusChr->setValue("ok: emergency mode on");
+      statusChr->notify();
+      return;
+    }
     if (!strncmp(answer, "ok", 2)) {
       bleWantStart = true;
       return;
@@ -647,11 +706,27 @@ void scanMode() {
   uint32_t nextFob = checkSchedule(false);
 
   int64_t now = nowS();
-  if (ignitionOn()) piOn(Why::Acc);  // the key powers it anyway; hold it for the shutdown after
+  if (ignitionOn()) {
+    piOn(Why::Acc);  // the key powers it anyway; hold it for the shutdown after
+    emergencyCharging("ignition on");
+  }
   // Turned on but it never came up (no awake pin): turn it off again.
   if (powerOn && !ignitionOn() && now - powerOnAt > kBootTimeoutS) piOff("it didn't come up in 5 min");
-  bool low = batteryLow();
-  if (low && needSync) Serial.println("scan: reserve battery low; no sync wakes until it charges");
+  bool floorHit = batteryLow();
+  // In emergency mode only the emergency check-ins wake the Pi.
+  bool low = floorHit || emergOn;
+  if (floorHit && needSync) Serial.println("scan: reserve battery low; no sync wakes until it charges");
+  uint32_t nextEmerg = 0;
+  if (emergOn && !floorHit) {
+    if (!powerOn && now >= nextEmergAt) {
+      Serial.println("emergency: check-in; turning the Pi on");
+      piOn(Why::Emergency);
+      nextEmergAt = now + (int64_t)emergEveryMin * 60;
+    }
+    nextEmerg = nextEmergAt > now ? (uint32_t)(nextEmergAt - now) : 1;
+  } else if (emergOn && floorHit) {
+    Serial.println("emergency: at the floor; no more check-ins");
+  }
   uint32_t nextWifi = 0;  // seconds until the next Wi-Fi look; 0: none planned
   if (needSync) {
     if (powerOn || low) {
@@ -692,6 +767,7 @@ void scanMode() {
   if (bleOn()) sleepNow(true, BRIDGE_BLE_EVERY_S);
   uint32_t next = needSync ? (nextWifi ? nextWifi : 1) : 0;
   if (nextFob && (!next || nextFob < next)) next = nextFob;
+  if (nextEmerg && (!next || nextEmerg < next)) next = nextEmerg;
   if (powerOn) {
     // Check back when the boot timeout runs out (the awake pin wakes it sooner).
     int64_t left = powerOnAt + kBootTimeoutS + 1 - now;
@@ -772,7 +848,15 @@ void fromPi(char* line, size_t len) {
     if (!strcmp(st, "synced") || !strcmp(st, "partial") || !strcmp(st, "failed") || !strcmp(st, "off")) syncEnded = true;
   }
   if (!strcmp(t, "hi")) piIgn = (doc["ign"] | 0) != 0;
+  if (!strcmp(t, "emerg")) {
+    setEmergency((doc["on"] | 0) != 0, doc["floor"] | 3, doc["every_min"] | 30, doc["awake_min"] | 2, "truckd");
+    char ack[96];
+    snprintf(ack, sizeof ack, "{\"m\":\"bridge\",\"t\":\"emerg\",\"on\":%d,\"floor\":%d,\"every_min\":%d}", emergOn ? 1 : 0,
+             emergFloor, emergEveryMin);
+    sendLine(ack);
+  }
   if (!strcmp(t, "pwr")) {
+    if ((doc["chg"] | 0) != 0) emergencyCharging("charging");
     JsonVariantConst soc = doc["soc"];
     if (soc.is<float>() || soc.is<int>()) {
       float v = soc.as<float>();
@@ -886,6 +970,7 @@ void bridgeMode() {
       offAskedAt = 0;
       alerted = false;
       powerWhy = Why::Acc;
+      emergencyCharging("ignition on");
     } else if (!offAskedAt) {
       if (hadAcc && !accOffAt) accOffAt = now | 1;
       if (batteryLow()) offWhy = "lowbatt";
@@ -895,6 +980,9 @@ void bridgeMode() {
       else if (!hadAcc && (powerWhy == Why::Home || powerWhy == Why::Lte || powerWhy == Why::Start || powerWhy == Why::Fob) &&
                ((syncEnded && (powerWhy == Why::Home || powerWhy == Why::Lte)) ||
                 now - upAt >= (uint32_t)BRIDGE_AWAKE_MAX_MIN * 60000UL))
+        offWhy = "done";
+      // An emergency check-in is short: long enough to send and be reached.
+      else if (!hadAcc && powerWhy == Why::Emergency && now - upAt >= (uint32_t)emergAwakeMin * 60000UL)
         offWhy = "done";
       else offWhy = "";
       if (*offWhy) {
@@ -946,6 +1034,22 @@ void setup() {
   setenv("TZ", BRIDGE_TZ, 1);
   tzset();
   if (rtcChipRead()) clockSet = true;  // the DS3231 beats the ESP's own drifting clock
+#if BRIDGE_BUTTON_PIN >= 0
+#if !CONFIG_IDF_TARGET_ESP32C3
+  rtc_gpio_deinit((gpio_num_t)BRIDGE_BUTTON_PIN);
+#endif
+  pinMode(BRIDGE_BUTTON_PIN, INPUT_PULLUP);
+  delay(5);
+  if (digitalRead(BRIDGE_BUTTON_PIN) == LOW) {
+    // Held 10 s: emergency mode on. Shorter presses belong to the Pi.
+    uint32_t t0 = millis();
+    while (digitalRead(BRIDGE_BUTTON_PIN) == LOW && millis() - t0 < 10000) delay(20);
+    if (millis() - t0 >= 10000) {
+      setEmergency(true, 3, 30, 2, "button");
+      while (digitalRead(BRIDGE_BUTTON_PIN) == LOW) delay(20);  // wait for the release
+    }
+  }
+#endif
   delay(20);
   if (digitalRead(BRIDGE_AWAKE_PIN) == HIGH) bridgeMode();
   else scanMode();

@@ -8,6 +8,7 @@
 
 #include "ble_reports.h"
 #include "config.h"
+#include "devcfg.h"
 #include "espnow_bus.h"
 #include "gfx.h"
 #include "hw.h"
@@ -47,14 +48,14 @@ enum : uint8_t { P_BG, P_SKY, P_GROUND, P_LINE, P_MARK, P_RING, P_AMBER, P_RED, 
 AtlasMod* AtlasMod::self_ = nullptr;
 
 namespace {
-AtlasSub* subs[6] = {};
+AtlasSub* subs[8] = {};
 int nSubs = 0;
 }  // namespace
 
 void AtlasMod::addSub(AtlasSub* s) {
   for (int i = 0; i < nSubs; i++)
     if (subs[i] == s) return;  // begin() can run again after a toggle
-  if (nSubs < 6) subs[nSubs++] = s;
+  if (nSubs < 8) subs[nSubs++] = s;
 }
 
 const char* AtlasMod::ownerToken() { return DASH_ATLAS_OWNER_TOKEN; }
@@ -70,7 +71,7 @@ void AtlasMod::begin() {
       if (!peerSet_) configError_ = true;
     }
   }
-  if (useMqtt() && !*DASH_ATLAS_MQTT_HOST && !*DASH_ATLAS_WIFI_SSID && !useEspNow()) configError_ = true;
+  if (useMqtt() && !*DASH_ATLAS_MQTT_HOST && !*devcfg::truckSsid() && !useEspNow()) configError_ = true;
   mqtt_.setCallback(onMqtt);
   mqtt_.setBufferSize(512);
   mqtt_.setSocketTimeout(2);
@@ -174,7 +175,7 @@ dash::LinkState AtlasMod::state() const {
 
 void AtlasMod::updateDetail(uint32_t now) {
   if (configError_) {
-    snprintf(detail_, sizeof detail_, peerSet_ || !*DASH_ATLAS_PEER_MAC ? "set the truck Wi-Fi in secrets.h" : "bad DASH_ATLAS_PEER_MAC");
+    snprintf(detail_, sizeof detail_, peerSet_ || !*DASH_ATLAS_PEER_MAC ? "set the truck Wi-Fi in dash.cfg" : "bad DASH_ATLAS_PEER_MAC");
     return;
   }
   if (dash::atlasLive(st_, now)) {
@@ -881,19 +882,19 @@ void AtlasMod::drawQr() {
   char code[256], a[96];  // a 32-byte name and 63-byte password, all escaped, fit
   int y = kQrY;
   if (qr_ == 1) {
-    if (!*DASH_ATLAS_WIFI_SSID) {
-      wrap("No truck Wi-Fi is set. Put its name and password in DASH_ATLAS_WIFI_SSID and DASH_ATLAS_WIFI_PASS in "
-           "firmware/include/secrets.h, then build and flash DASH again.",
+    if (!*devcfg::truckSsid()) {
+      wrap("No truck Wi-Fi is set. Add truck_ssid= and truck_pass= lines to dash.cfg on the SD card "
+           "and restart DASH.",
            16, y + 8, W - 32, 2, TEXT, BG, 6);
       wrap("Tap here for the Truck Share's address.", 16, y + 150, W - 32, 2, MUTED, BG, 2);
     } else {
-      dash::wifiJoinCode(DASH_ATLAS_WIFI_SSID, DASH_ATLAS_WIFI_PASS, code, sizeof code);
+      dash::wifiJoinCode(devcfg::truckSsid(), devcfg::truckPass(), code, sizeof code);
       int side = qr(code, (W - kQrSide) / 2, y, kQrSide);
       if (!side) {
         wrap("The name and password are too long for a QR code. Join the truck Wi-Fi by hand.", 16, y + 8, W - 32, 2, TEXT, BG, 4);
         side = 100;
       }
-      snprintf(a, sizeof a, "Network: %s", DASH_ATLAS_WIFI_SSID);
+      snprintf(a, sizeof a, "Network: %s", devcfg::truckSsid());
       char cut[96];
       fit(cut, sizeof cut, a, 2, W - 32);
       text(cut, W / 2, y + side + 6, 2, TEXT, TC_DATUM);

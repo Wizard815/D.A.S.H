@@ -308,6 +308,27 @@ class DashModel(app: Application) : AndroidViewModel(app) {
         camJob = null
     }
 
+    private val _emergMsg = MutableStateFlow("")
+    val emergMsg: StateFlow<String> = _emergMsg.asStateFlow()
+
+    /**
+     * Emergency mode over Bluetooth, straight to the bridge, for when the Pi is
+     * already off on a flat reserve: it then wakes Atlas briefly every 30 min
+     * down to 3 %. Signed with the start key like a remote start.
+     */
+    fun bluetoothEmergency() {
+        val key = _settings.value.startKey
+        if (!RemoteStart.keyValid(key)) {
+            _emergMsg.value = "Set the 64-character start key in Settings first"
+            return
+        }
+        viewModelScope.launch {
+            val req = RemoteStart.request(key, System.currentTimeMillis() / 1000, what = RemoteStart.EMERGENCY)
+            val answer = AtlasBle(getApplication()).start(req) { _emergMsg.value = it }
+            _emergMsg.value = "Bridge: $answer"
+        }
+    }
+
     /** Remote start over Bluetooth to the Atlas bridge, for when there's no Wi-Fi. */
     fun bluetoothStart() {
         val key = _settings.value.startKey

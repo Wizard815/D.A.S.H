@@ -24,7 +24,8 @@ Code: [`android/`](../../android). Version 0.1, not yet run on a phone.
     on flat ground.
   - **Power, Lights, Cams, Mesh** ([../mods/atlas-more.md](../mods/atlas-more.md)),
     each shown once Atlas has sent its frame: which supply runs Atlas and the
-    house battery; light toggles and dimming (`POST /api/lights`, truckd says
+    house battery, and an "Emergency mode over Bluetooth" button (tap twice) that
+    keeps Atlas checking in below the 15% shutdown ([../mods/atlas.md](../mods/atlas.md), "Emergency mode"); light toggles and dimming (`POST /api/lights`, truckd says
     why when it refuses); trail cam snapshots (`GET /api/cam/<id>.jpg`, a few a
     second on the truck Wi-Fi, every 2 s through the gateway); mesh friends
     with distance, direction and when they last pinged. Tap one to open it in

@@ -23,7 +23,7 @@ constexpr double kPi = 3.14159265358979323846;
 double rad(double d) { return d * kPi / 180.0; }
 }  // namespace
 
-AtlasPowerSys::AtlasPowerSys() : tv(NAN), hv(NAN), hsoc(NAN), hin(NAN), hout(NAN), hh(NAN), rv(NAN), rsoc(NAN) {}
+AtlasPowerSys::AtlasPowerSys() : tv(NAN), hv(NAN), hsoc(NAN), hin(NAN), hout(NAN), hh(NAN), rv(NAN), rsoc(NAN), eh(NAN) {}
 MeshNode::MeshNode() : snr(NAN) {}
 
 // ---------- power ----------
@@ -44,6 +44,8 @@ bool parsePowerSys(const char* json, size_t len, uint32_t now, AtlasPowerSys& p)
   o.rsoc = num(doc["rsoc"]);
   int w = doc["w"] | 0;
   o.warn = w >= 3 ? 3 : w >= 2 ? 2 : 0;
+  o.em = (doc["em"] | 0) != 0;
+  o.eh = num(doc["eh"]);
   o.atMs = now;
   o.have = true;
   p = o;
@@ -62,9 +64,14 @@ const char* powerSourceWords(const char* src) {
 }
 
 void powerSummary(const AtlasPowerSys& p, char* buf, size_t n, bool* att) {
-  bool a = p.warn >= 2 || !strcmp(p.src, "reserve");
+  bool a = p.warn >= 2 || !strcmp(p.src, "reserve") || p.em;
   if (!p.have) {
     snprintf(buf, n, "Not heard yet");
+  } else if (p.em) {
+    char soc[12] = "", left[20] = "";
+    if (!isnan(p.rsoc)) snprintf(soc, sizeof soc, " %d%%", (int)lroundf(p.rsoc));
+    if (!isnan(p.eh) && p.eh > 0) snprintf(left, sizeof left, ", about %d h left", (int)lroundf(p.eh));
+    snprintf(buf, n, "EMERGENCY: reserve%s%s", soc, left);
   } else if (!strcmp(p.src, "reserve")) {
     if (isnan(p.rsoc)) snprintf(buf, n, "Reserve pack: shutting down soon");
     else snprintf(buf, n, "Reserve pack %d%%: shutting down soon", (int)lroundf(p.rsoc));
@@ -253,6 +260,89 @@ void tileLatLon(double x, double y, int z, double* lat, double* lon) {
   double nT = (double)(1 << z);
   *lon = x / nT * 360.0 - 180.0;
   *lat = atan(sinh(kPi * (1 - 2 * y / nT))) * 180.0 / kPi;
+}
+
+// ---------- water tanks ----------
+AtlasWater::AtlasWater() {
+  for (int i = 0; i < kMaxTanks; i++) l[i] = cap[i] = c[i] = dl[i] = NAN;
+}
+
+float AtlasWater::pct(int i) const {
+  if (i < 0 || i >= n || isnan(l[i]) || isnan(cap[i]) || cap[i] <= 0) return NAN;
+  float p = l[i] / cap[i] * 100;
+  return p < 0 ? 0 : p > 100 ? 100 : p;
+}
+
+bool AtlasWater::freezing(int i) const { return i >= 0 && i < n && !isnan(c[i]) && c[i] <= 1.0f; }
+
+bool AtlasWater::low(int i) const {
+  float p = pct(i);
+  return !isnan(p) && p <= 20;
+}
+
+bool parseWater(const char* json, size_t len, AtlasWater& w) {
+  JsonDocument doc;
+  if (!isFrame(doc, json, len, "water")) return false;
+  JsonArrayConst names = doc["n"].as<JsonArrayConst>();
+  if (names.isNull()) return false;
+  AtlasWater o;
+  o.rev = w.rev + 1;
+  for (JsonVariantConst v : names) {
+    if (o.n == kMaxTanks) break;
+    copy(o.name[o.n], sizeof o.name[0], v);
+    o.l[o.n] = num(doc["l"][o.n]);
+    o.cap[o.n] = num(doc["cap"][o.n]);
+    o.c[o.n] = num(doc["c"][o.n]);
+    o.dl[o.n] = num(doc["dl"][o.n]);
+    o.n++;
+  }
+  int wv = doc["w"] | 0;
+  o.warn = wv >= 3 ? 3 : wv >= 2 ? 2 : 0;
+  o.have = true;
+  w = o;
+  return true;
+}
+
+void tankAmount(const AtlasWater& w, int i, Units u, char* buf, size_t n) {
+  if (i < 0 || i >= w.n || isnan(w.l[i])) {
+    snprintf(buf, n, "no reading");
+    return;
+  }
+  float p = w.pct(i);
+  char pc[10] = "";
+  if (!isnan(p)) snprintf(pc, sizeof pc, " (%d%%)", (int)lroundf(p));
+  if (u == Units::US) snprintf(buf, n, "%.1f gal%s", w.l[i] / 3.78541f, pc);
+  else snprintf(buf, n, "%.1f L%s", w.l[i], pc);
+}
+
+void waterSummary(const AtlasWater& w, Units u, char* buf, size_t n, bool* att) {
+  bool a = w.warn >= 2;
+  if (!w.have || !w.n) {
+    snprintf(buf, n, "Not heard yet");
+  } else {
+    // The tank that needs a look first: freezing, then low, else the first.
+    int k = 0;
+    for (int i = 0; i < w.n; i++)
+      if (w.freezing(i)) { k = i; break; }
+    if (!w.freezing(k))
+      for (int i = 0; i < w.n; i++)
+        if (w.low(i)) { k = i; break; }
+    char amt[24];
+    tankAmount(w, k, u, amt, sizeof amt);
+    if (w.freezing(k)) {
+      a = true;
+      if (u == Units::US) snprintf(buf, n, "%s may freeze: %d F", w.name[k], (int)lroundf(w.c[k] * 9 / 5 + 32));
+      else snprintf(buf, n, "%s may freeze: %d C", w.name[k], (int)lroundf(w.c[k]));
+    } else if (w.low(k)) {
+      a = true;
+      snprintf(buf, n, "%s low: %s", w.name[k], amt);
+    } else if (!isnan(w.dl[k]) && w.dl[k] > 0) {
+      snprintf(buf, n, "%s %s, about %d day%s", w.name[k], amt, (int)lroundf(w.dl[k]), lroundf(w.dl[k]) == 1 ? "" : "s");
+    } else {
+      snprintf(buf, n, "%s %s", w.name[k], amt);
+    }
+  }
+  if (att) *att = a;
 }
 
 }  // namespace dash

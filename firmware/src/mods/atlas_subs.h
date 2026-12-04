@@ -49,6 +49,24 @@ class PowerMod : public AtlasSubMod {
   uint32_t rev_ = 0, drawnRev_ = UINT32_MAX, lastBle_ = 0;
 };
 
+class WaterMod : public AtlasSubMod {
+ public:
+  const char* id() const override { return "water"; }
+  const char* name() const override { return "Water"; }
+  bool homeCard(dash::HomeCard& c, uint32_t nowMs) const override;
+  bool atlasFrame(const char* t, const char* json, size_t len, uint32_t nowMs) override;
+  void opened() override;
+  bool dirty(uint32_t nowMs) override { return w_.rev != drawnRev_; }
+  void draw(uint32_t nowMs, bool full) override;
+  void tap(int, int, uint32_t) override {}
+  void closed() override { open_ = false; }
+
+ private:
+  bool heard() const override { return w_.have; }
+  dash::AtlasWater w_;
+  uint32_t drawnRev_ = UINT32_MAX, lastBle_ = 0;
+};
+
 class LightsMod : public AtlasSubMod {
  public:
   const char* id() const override { return "lights"; }

@@ -33,6 +33,7 @@ clock isn't set.
 | `{"m":"atlas","t":"sum","s":"Asleep, since 3 h ago","ts":...}` | the Atlas Home card line |
 | `{"m":"atlas","t":"att","s":1,"p":-3.2,"r":12.5,"g":0.12,"w":0}` | tilt, as Atlas sent it, at most once a second (Atlas sends 10) |
 | `{"m":"atlas","t":"power",...}` | the Power mod's frame as Atlas sent it, at most every 10 s ([atlas-more.md](mods/atlas-more.md)) |
+| `{"m":"atlas","t":"water",...}` | the Water mod's frame as Atlas sent it, at most every 10 s |
 | `{"m":"atlas","t":"lights",...}` | as Atlas sent it, on change |
 | `{"m":"atlas","t":"node",...}` | each Meshtastic node position as Atlas sent it |
 | `{"m":"titan","t":"sum","s":"All 12 up"}` | the T.I.T.A.N Home card line |

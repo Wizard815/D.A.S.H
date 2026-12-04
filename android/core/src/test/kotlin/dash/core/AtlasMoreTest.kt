@@ -23,6 +23,11 @@ class AtlasMoreTest {
         store.accept("""{"m":"atlas","t":"power","src":"reserve","tv":12.1,"hin":0,"hout":0,"hn":"Jackery","rv":13,"rsoc":40,"w":0}""", Via.BLE)
         assertEquals("Reserve pack 40%: shutting down soon" to true, AtlasPower.summary(store.state.value))
         assertEquals("Not connected", AtlasPower.lines(store.state.value)[1].value)
+        store.accept("""{"m":"atlas","t":"power","src":"reserve","rsoc":9,"em":1,"eh":14,"w":3}""", Via.BLE)
+        assertEquals("EMERGENCY: reserve 9%, about 14 h left" to true, AtlasPower.summary(store.state.value))
+        val req = RemoteStart.request("ab".repeat(32), 1_000, nonce = "abcdefghijklmnop", what = RemoteStart.EMERGENCY)
+        assertTrue(req.contains("\"c\":\"emergency\""))
+        assertEquals(RemoteStart.sign("ab".repeat(32), "abcdefghijklmnop", 1_090, RemoteStart.EMERGENCY), req.substringAfter("\"sig\":\"").substringBefore("\""))
     }
 
     @Test
@@ -86,5 +91,16 @@ class AtlasMoreTest {
         for (i in 0 until 20) nodes = MeshNode.put(nodes, MeshNode("n$i", "N$i", 1.0, 1.0, i.toLong(), null, null, null))
         assertEquals(MeshNode.KEEP, nodes.size)
         assertFalse("n0" in nodes)
+    }
+
+    @Test
+    fun water_matchesTheDevice() {
+        val store = ReportStore { 1_000L }
+        assertNull(Water.summary(store.state.value, Units.US))
+        store.accept("""{"m":"atlas","t":"water","n":["Camp"],"l":[13.6],"cap":[18.9],"c":[3.1],"dl":[2.4]}""", Via.BLE)
+        assertEquals("Camp 3.6 gal (72%), about 2 days" to false, Water.summary(store.state.value, Units.US))
+        assertEquals("13.6 L (72%)", Water.tanks(store.state.value.frame("atlas", "water"))[0].amount(Units.METRIC))
+        store.accept("""{"m":"atlas","t":"water","n":["Camp","Grey"],"l":[8,4],"cap":[18.9,20],"c":[-0.6,null]}""", Via.BLE)
+        assertEquals("Camp may freeze: 31°F" to true, Water.summary(store.state.value, Units.US))
     }
 }

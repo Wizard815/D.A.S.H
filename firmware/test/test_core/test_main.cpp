@@ -14,6 +14,8 @@
 #include "fob.h"
 #include "mod.h"
 #include "report.h"
+#include "cfgline.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -726,6 +728,11 @@ void test_atlas_power_sys() {
   TEST_ASSERT_TRUE(parsePowerSys(none, strlen(none), 25, p));
   TEST_ASSERT_FALSE(houseConnected(p));
   TEST_ASSERT_EQUAL_STRING("On the truck battery (engine running)", powerSourceWords("truck"));
+  const char* em = "{\"m\":\"atlas\",\"t\":\"power\",\"src\":\"reserve\",\"rsoc\":9,\"em\":1,\"eh\":14,\"w\":3}";
+  TEST_ASSERT_TRUE(parsePowerSys(em, strlen(em), 26, p));
+  powerSummary(p, b, sizeof b, &att);
+  TEST_ASSERT_EQUAL_STRING("EMERGENCY: reserve 9%, about 14 h left", b);
+  TEST_ASSERT_TRUE(att);
   const char* other = "{\"m\":\"atlas\",\"t\":\"pwr\",\"v\":12}";
   TEST_ASSERT_FALSE(parsePowerSys(other, strlen(other), 30, p));
 }
@@ -760,6 +767,37 @@ void test_atlas_cams() {
   TEST_ASSERT_TRUE(camPath("front", p, sizeof p));
   TEST_ASSERT_EQUAL_STRING("/api/cam/front.jpg?w=320", p);
   TEST_ASSERT_FALSE(camPath("Front", p, sizeof p));
+}
+
+void test_atlas_water() {
+  AtlasWater w;
+  const char* f = "{\"m\":\"atlas\",\"t\":\"water\",\"n\":[\"Camp\",\"Grey\"],\"l\":[13.6,4],\"cap\":[18.9,20],\"c\":[3.1,null],\"dl\":[2.4,null],\"w\":0}";
+  TEST_ASSERT_TRUE(parseWater(f, strlen(f), w));
+  TEST_ASSERT_EQUAL(2, w.n);
+  TEST_ASSERT_EQUAL(72, (int)lroundf(w.pct(0)));
+  TEST_ASSERT_TRUE(isnan(w.c[1]));
+  char b[64];
+  bool att = true;
+  tankAmount(w, 0, Units::US, b, sizeof b);
+  TEST_ASSERT_EQUAL_STRING("3.6 gal (72%)", b);
+  tankAmount(w, 0, Units::Metric, b, sizeof b);
+  TEST_ASSERT_EQUAL_STRING("13.6 L (72%)", b);
+  // Grey is at 20 %: low comes first.
+  waterSummary(w, Units::US, b, sizeof b, &att);
+  TEST_ASSERT_EQUAL_STRING("Grey low: 1.1 gal (20%)", b);
+  TEST_ASSERT_TRUE(att);
+  const char* one = "{\"m\":\"atlas\",\"t\":\"water\",\"n\":[\"Camp\"],\"l\":[13.6],\"cap\":[18.9],\"c\":[3.1],\"dl\":[2.4]}";
+  TEST_ASSERT_TRUE(parseWater(one, strlen(one), w));
+  waterSummary(w, Units::US, b, sizeof b, &att);
+  TEST_ASSERT_EQUAL_STRING("Camp 3.6 gal (72%), about 2 days", b);
+  TEST_ASSERT_FALSE(att);
+  const char* cold = "{\"m\":\"atlas\",\"t\":\"water\",\"n\":[\"Camp\"],\"l\":[8],\"cap\":[18.9],\"c\":[-0.6]}";
+  TEST_ASSERT_TRUE(parseWater(cold, strlen(cold), w));
+  waterSummary(w, Units::US, b, sizeof b, &att);
+  TEST_ASSERT_EQUAL_STRING("Camp may freeze: 31 F", b);
+  TEST_ASSERT_TRUE(att);
+  const char* other = "{\"m\":\"atlas\",\"t\":\"power\"}";
+  TEST_ASSERT_FALSE(parseWater(other, strlen(other), w));
 }
 
 void test_mesh_nodes() {
@@ -1105,8 +1143,25 @@ void test_report_summary_gate() {
   TEST_ASSERT_TRUE(w.offer("b", 0x00002000u + 10000));
 }
 
+void test_cfg_line() {
+  char k[16], v[24];
+  TEST_ASSERT_TRUE(dash::parseCfgLine("  wifi_ssid = My Home \r\n", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_EQUAL_STRING("wifi_ssid", k);
+  TEST_ASSERT_EQUAL_STRING("My Home", v);
+  TEST_ASSERT_TRUE(dash::parseCfgLine("wifi_pass=a#b=c", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_EQUAL_STRING("a#b=c", v);
+  TEST_ASSERT_TRUE(dash::parseCfgLine("truck_pass=", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_EQUAL_STRING("", v);
+  TEST_ASSERT_FALSE(dash::parseCfgLine("# wifi_ssid=x", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_FALSE(dash::parseCfgLine("   ", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_FALSE(dash::parseCfgLine("no equals", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_FALSE(dash::parseCfgLine("=x", k, sizeof k, v, sizeof v));
+  TEST_ASSERT_FALSE(dash::parseCfgLine("k=this value is far too long for it", k, sizeof k, v, sizeof v));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_cfg_line);
   RUN_TEST(test_battery_ends);
   RUN_TEST(test_battery_interpolates);
   RUN_TEST(test_battery_never_rises_as_voltage_falls);
@@ -1159,6 +1214,7 @@ int main() {
   RUN_TEST(test_atlas_lights);
   RUN_TEST(test_atlas_cams);
   RUN_TEST(test_mesh_nodes);
+  RUN_TEST(test_atlas_water);
   RUN_TEST(test_attitude_ground_span);
   RUN_TEST(test_ha_configure);
   RUN_TEST(test_ha_parse_state);
