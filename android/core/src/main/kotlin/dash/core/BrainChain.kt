@@ -73,9 +73,15 @@ class BrainChain(
     }
 
     companion object {
-        /** The cloud doesn't get the position unless the owner allowed it. */
-        fun toolsFor(kind: BrainKind, all: List<BrainTool>, rules: BrainRules): List<BrainTool> =
-            if (kind == BrainKind.CLOUD && !rules.cloudSeesPosition) all.filter { it.name != "truck_position" && it.name != "mesh_friends" } else all
+        /**
+         * The cloud never gets the home tools (Omi, T.I.T.A.N, FAITH), and
+         * doesn't get the position unless the owner allowed it.
+         */
+        fun toolsFor(kind: BrainKind, all: List<BrainTool>, rules: BrainRules): List<BrainTool> {
+            if (kind != BrainKind.CLOUD) return all
+            val noHome = all.filter { it.name !in HomeTools.NAMES }
+            return if (rules.cloudSeesPosition) noHome else noHome.filter { it.name != "truck_position" && it.name != "mesh_friends" }
+        }
     }
 }
 

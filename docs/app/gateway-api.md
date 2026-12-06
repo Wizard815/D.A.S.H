@@ -76,6 +76,33 @@ about every 2 s through the gateway, so keep pictures small.
 
 T.I.T.A.N's `GET /api/glance`, passed through as is.
 
+## Home tools (the truck brain calls home)
+
+The truck brain on the phone (docs/app/offline-brain.md) can ask your own
+servers through the gateway. The gateway holds the Omi, T.I.T.A.N and FAITH
+tokens; the phone sends only its gateway token.
+
+| Tool | Gateway route | The gateway calls |
+| --- | --- | --- |
+| `omi_search` | `POST /api/v1/omi/ask` `{"question":"..."}` → `{"answer":"..."}` | Omi's `POST /v1/dev/user/ask` with a read-only `omi_dev_` key (your own conversations) |
+| `homelab_status` | `GET /api/v1/titan/glance` (above) | T.I.T.A.N's `GET /api/glance` |
+| `ask_faith` | `POST /api/v1/faith/ask` `{"text":"..."}` → `{"text":"...","needs_yes":"..."?}` | FAITH's `POST /api/chat` with **your own** FAITH client token (`fapp_...`, made for "DASH gateway"), reading the stream to its `done` text |
+
+Rules for the gateway:
+
+- **Read only.** When FAITH answers with a `confirm` or `approval` event, put
+  its summary in `needs_yes` and stop. Never call `/api/chat/confirm` or
+  `/api/approvals`: the change waits for your Yes in the FAITH app.
+- **Only you.** Use your own FAITH and Omi tokens, never the household's or
+  anyone else's. The answers go to your phone only.
+- Keep answers short (the app cuts them at 700 characters anyway) and give up
+  after 60 s with `504 {"error":"FAITH took too long"}`.
+- Questions are at most 400 characters.
+
+In the app, these tools are offered only when a gateway is set up, never to
+the cloud model, and they say "Home isn't reachable" when the phone has no
+internet (on a trip), so the model carries on with the truck tools.
+
 ## Status codes
 
 | Code | Meaning |

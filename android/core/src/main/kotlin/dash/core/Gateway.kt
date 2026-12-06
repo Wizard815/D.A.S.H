@@ -1,6 +1,8 @@
 package dash.core
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * The user's own gateway (for example https://dash.thefellashub.com), for
@@ -14,6 +16,8 @@ import kotlinx.serialization.json.JsonObject
  * - `POST /api/v1/atlas/lights` `{ch,on,lvl?}` → truckd's `POST /api/lights`
  * - `GET  /api/v1/atlas/cam/<id>.jpg?w=` → truckd's `GET /api/cam/<id>.jpg`
  * - `GET  /api/v1/titan/glance` → T.I.T.A.N's `GET /api/glance`, as is
+ * - `POST /api/v1/omi/ask` `{question}` → Omi's `POST /v1/dev/user/ask` → `{answer}`
+ * - `POST /api/v1/faith/ask` `{text}` → FAITH's `POST /api/chat` as the owner → `{text}`
  *
  * Every call carries `Authorization: Bearer <gateway token>`. The gateway
  * holds its own truckd and T.I.T.A.N tokens; the phone's never leave it.
@@ -23,7 +27,7 @@ class Gateway(
     private val token: String,
     private val http: Http,
     private val bytes: BytesHttp = UrlConnectionBytes(),
-) : AtlasOwner, TitanBoard, ReportFeed {
+) : AtlasOwner, TitanBoard, ReportFeed, HomeLink {
     val base: String = url.trim().trimEnd('/')
 
     init {
@@ -71,6 +75,22 @@ class Gateway(
         if (r.code == 502 || r.code == 504) return ApiResult.Err(errorWords(r, "T.I.T.A.N (through the gateway)"), r.code)
         if (r.code == 401 && parseObject(r.body)?.str("error") == null) return ApiResult.Err("The gateway refused its token", r.code)
         return glanceFrom(r, Path.GATEWAY)
+    }
+
+    override fun omiAsk(question: String): ApiResult<String> =
+        askHome("$base/api/v1/omi/ask", buildJsonObject { put("question", question) }.toString(), "answer", "Omi (through the gateway)")
+
+    override fun faithAsk(question: String): ApiResult<String> =
+        askHome("$base/api/v1/faith/ask", buildJsonObject { put("text", question) }.toString(), "text", "FAITH (through the gateway)")
+
+    private fun askHome(url: String, body: String, field: String, who: String): ApiResult<String> {
+        val r = http.send("POST", url, token, body)
+        if (r.code != 200) return ApiResult.Err(errorWords(r, who), r.code)
+        val o = parseObject(r.body) ?: return ApiResult.Err("$who sent an odd answer", r.code)
+        val text = o.str(field) ?: return ApiResult.Err("$who sent an odd answer", r.code)
+        // FAITH wants a Yes for a change: the gateway never gives it, so say where to confirm.
+        val yes = o.str("needs_yes")?.takeIf { it.isNotBlank() }?.let { " (Waiting for your yes in the FAITH app: $it.)" } ?: ""
+        return ApiResult.Ok(text + yes, Path.GATEWAY)
     }
 
     companion object {

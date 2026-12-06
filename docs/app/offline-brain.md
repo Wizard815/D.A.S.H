@@ -26,8 +26,14 @@ DASH / S.C.R.E.E.N / voice ──> truckd (Pi) ──> home FAITH/Argos   when h
   tilt, engine codes, position, weather, Atlas's alerts, power and sync, and the
   fob module's status. Mods add their own read tools once they've been heard:
   Power (`power_status`), Lights (`lights_status`), Mesh (`mesh_friends`), so a
-  small model only sees the tools for what your truck has. Lock, unlock and start stay buttons on the Fob page. The
-  model has no home tools, no family data and no internet.
+  small model only sees the tools for what your truck has. Lock, unlock and start stay buttons on the Fob page.
+- **It can call home, read only.** With a gateway set up (Settings, Gateway),
+  three more tools ask your own servers through it: `omi_search` (your Omi
+  conversations), `homelab_status` (T.I.T.A.N) and `ask_faith` (FAITH as you;
+  a change waits for your Yes in the FAITH app). The gateway holds those
+  tokens, not the phone. The cloud model never gets these tools, and with no
+  internet they answer "Home isn't reachable"
+  ([gateway-api.md](gateway-api.md), "Home tools"). No family data.
 
 ## Set it up (once)
 
