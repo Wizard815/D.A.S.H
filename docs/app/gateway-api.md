@@ -9,6 +9,9 @@ In the app this is `Gateway` in `android/core/src/main/kotlin/dash/core/Gateway.
 It implements the same interfaces as the local clients (`AtlasOwner`,
 `TitanBoard`) plus `ReportFeed`, so a gateway can be swapped in or out.
 
+The gateway itself is in [../../gateway/](../../gateway/README.md): one small
+Go container (port 8150) that serves everything below.
+
 ## Rules
 
 - **HTTPS only.** The app refuses an `http://` gateway.

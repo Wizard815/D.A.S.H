@@ -1,0 +1,35 @@
+# Copy to compose.yml, then put the tokens in .env next to it (never here).
+# Your reverse proxy (SWAG / Nginx Proxy Manager) serves it as
+# https://dash.<your-domain> -> http://dash-gateway:8150. HTTPS is required:
+# the app refuses http://.
+services:
+  dash-gateway:
+    build: .
+    container_name: dash-gateway
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "8150:8150"
+    environment:
+      DASH_GW_TOKEN: ${DASH_GW_TOKEN}
+      # truckd over WireGuard (the truck's tunnel address), with the
+      # gateway's own owner token from pairing it like a phone.
+      DASH_GW_TRUCKD_URL: ${DASH_GW_TRUCKD_URL:-}
+      DASH_GW_TRUCKD_TOKEN: ${DASH_GW_TRUCKD_TOKEN:-}
+      DASH_GW_TITAN_URL: ${DASH_GW_TITAN_URL:-}
+      DASH_GW_TITAN_TOKEN: ${DASH_GW_TITAN_TOKEN:-}
+      DASH_GW_OMI_URL: ${DASH_GW_OMI_URL:-}
+      DASH_GW_OMI_KEY: ${DASH_GW_OMI_KEY:-}
+      DASH_GW_OMI_TZ: ${DASH_GW_OMI_TZ:-UTC}
+      DASH_GW_FAITH_URL: ${DASH_GW_FAITH_URL:-}
+      DASH_GW_FAITH_TOKEN: ${DASH_GW_FAITH_TOKEN:-}
+      DASH_GW_MQTT_URL: ${DASH_GW_MQTT_URL:-}
+      DASH_GW_MQTT_USER: ${DASH_GW_MQTT_USER:-}
+      DASH_GW_MQTT_PASS: ${DASH_GW_MQTT_PASS:-}
+    networks: [ai_net]
+
+networks:
+  ai_net:
+    external: true

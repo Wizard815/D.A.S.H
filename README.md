@@ -57,7 +57,7 @@ tested on hardware yet. See [firmware/README.md](firmware/README.md),
 - [Files](docs/files.md)
 - [Mods](docs/mods/README.md), [Atlas](docs/mods/atlas.md), [Atlas protocol](docs/mods/atlas-protocol.md), [Power, Lights, Cams, Mesh, Water](docs/mods/atlas-more.md), [T.I.T.A.N](docs/mods/titan.md), [Home Assistant](docs/mods/ha.md)
 - [Bluetooth live reports](docs/ble-reports.md) (to the phone, paired with a passkey)
-- [Phone app](docs/app/README.md), [gateway API](docs/app/gateway-api.md), [offline truck brain](docs/app/offline-brain.md)
+- [Phone app](docs/app/README.md), [gateway API](docs/app/gateway-api.md) and [the gateway container](gateway/README.md), [offline truck brain](docs/app/offline-brain.md)
 
 ## License
 
