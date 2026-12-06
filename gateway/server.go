@@ -308,7 +308,7 @@ func (s *Server) omiAsk(w http.ResponseWriter, r *http.Request) {
 
 // faithAsk: FAITH's POST /api/chat with Wizard's own client token, read to
 // the done text. A confirm or approval event means FAITH wants a Yes: its
-// summary goes in needs_yes and the gateway stops. It never confirms.
+// summary goes in needs_yes. The gateway never confirms.
 func (s *Server) faithAsk(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.FaithURL == "" {
 		fail(w, 503, "The gateway has no FAITH set up")
@@ -368,11 +368,18 @@ func faithFail(w http.ResponseWriter, err error) {
 	fail(w, 502, "FAITH didn't answer the gateway")
 }
 
-// readFaithStream reads `data: {json}` lines until done, confirm or approval.
+// readFaithStream reads `data: {json}` lines to the done text. A confirm or
+// approval summary is kept for needs_yes and reading goes on, so the answer
+// also carries FAITH's own words ("tap Yes in the FAITH app"). If the stream
+// ends or times out after a confirm, what was said so far is enough.
 func readFaithStream(r io.Reader) (text, needsYes string, err error) {
 	sc := bufio.NewScanner(io.LimitReader(r, maxUpstream))
 	sc.Buffer(make([]byte, 64<<10), 256<<10)
 	var sb strings.Builder
+	var yes []string
+	soFar := func() (string, string, error) {
+		return strings.TrimSpace(sb.String()), strings.Join(yes, "; "), nil
+	}
 	for sc.Scan() {
 		line, ok := strings.CutPrefix(sc.Text(), "data:")
 		if !ok {
@@ -394,13 +401,13 @@ func readFaithStream(r io.Reader) (text, needsYes string, err error) {
 				sb.WriteString(ev.Delta)
 			}
 		case "done":
-			return strings.TrimSpace(ev.Text), "", nil
+			return strings.TrimSpace(ev.Text), strings.Join(yes, "; "), nil
 		case "confirm", "approval":
-			s := ev.Summary
+			s := strings.TrimSpace(ev.Summary)
 			if s == "" {
 				s = "a change"
 			}
-			return strings.TrimSpace(sb.String()), s, nil
+			yes = append(yes, s)
 		case "error":
 			if ev.Message == "" {
 				ev.Message = "FAITH had a problem"
@@ -409,10 +416,13 @@ func readFaithStream(r io.Reader) (text, needsYes string, err error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
+		if len(yes) > 0 {
+			return soFar()
+		}
 		return "", "", err
 	}
-	if t := strings.TrimSpace(sb.String()); t != "" {
-		return t, "", nil
+	if sb.Len() > 0 || len(yes) > 0 {
+		return soFar()
 	}
 	return "", "", errors.New("stream ended without an answer")
 }

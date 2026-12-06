@@ -23,8 +23,13 @@ data class Settings(
     /** https only, e.g. https://dash.thefellashub.com. Empty: no remote mode. */
     val gatewayUrl: String = "",
     val gatewayToken: String = "",
-    /** FAITH's address, for its status card. */
+    /** FAITH's address, for its status card and the FAITH mod. */
     val faithUrl: String = "",
+    /** This phone's own FAITH client token (fapp_...): the truck brain asks FAITH as you. Never confirms. */
+    val faithToken: String = "",
+    /** Omi mod: Omi's API address and a read-only developer key (omi_dev_..., conversations:read). */
+    val omiUrl: String = "",
+    val omiKey: String = "",
     val units: Units = Units.US,
     /** The offline truck brain (docs/app/offline-brain.md): answer DASH, S.C.R.E.E.N and voice with this phone's model. */
     val brainOn: Boolean = false,
@@ -75,6 +80,9 @@ class SettingsStore(context: Context) {
             gatewayUrl = g("gateway_url"),
             gatewayToken = g("gateway_token"),
             faithUrl = g("faith_url"),
+            faithToken = g("faith_token"),
+            omiUrl = g("omi_url"),
+            omiKey = g("omi_key"),
             units = if (g("units") == "metric") Units.METRIC else Units.US,
             brainOn = g("brain_on") == "1",
             brainUrl = g("brain_url").ifEmpty { DEFAULT_BRAIN_URL },
@@ -106,6 +114,9 @@ class SettingsStore(context: Context) {
         p("gateway_url", s.gatewayUrl.trim())
         p("gateway_token", s.gatewayToken.trim())
         p("faith_url", s.faithUrl.trim())
+        p("faith_token", s.faithToken.trim())
+        p("omi_url", s.omiUrl.trim())
+        p("omi_key", s.omiKey.trim())
         p("units", if (s.units == Units.METRIC) "metric" else "us")
         p("brain_on", if (s.brainOn) "1" else "")
         p("brain_url", s.brainUrl.trim())

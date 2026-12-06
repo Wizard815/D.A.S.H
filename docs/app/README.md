@@ -38,7 +38,8 @@ Code: [`android/`](../../android). Version 0.1, not yet run on a phone.
   down and why, every service. Read-only.
 - **FAITH**: whether FAITH answers (`/api/health`) and a link to open it.
 - **Settings**: truckd host, owner token, start key, T.I.T.A.N address and
-  token, FAITH address, gateway address and token, units. Every value is
+  token, FAITH address and your own FAITH token, Omi address and read-only
+  key, gateway address and token, units. Every value is
   encrypted with a key in the Android Keystore.
 
 ## Bluetooth reports from DASH
@@ -62,8 +63,9 @@ DASH's clock isn't set.
 
 ## Away from home
 
-Set a gateway (https only). When truckd or T.I.T.A.N don't answer on the
-phone's network, the app asks the gateway instead, and while DASH isn't in
+A gateway is optional (https only; the container is in
+[../../gateway/](../../gateway/README.md)). When truckd, T.I.T.A.N, FAITH or
+Omi don't answer on the phone's network, the app asks the gateway instead, and while DASH isn't in
 Bluetooth range it reads recent reports from it every 30 s. The API is in
 [gateway-api.md](gateway-api.md).
 

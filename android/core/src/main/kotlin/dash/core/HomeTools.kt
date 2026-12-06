@@ -7,19 +7,22 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 /**
- * "Call back home": tools the truck brain can use to ask your own servers,
- * always through your gateway (docs/app/gateway-api.md, "Home tools"). The
- * gateway holds the Omi, T.I.T.A.N and FAITH tokens; the phone only has its
- * gateway token.
+ * "Call back home": tools the truck brain can use to ask your own servers.
+ * They go through the app's mods first (Omi, T.I.T.A.N, FAITH: ModHomeLink)
+ * and through your gateway (docs/app/gateway-api.md, "Home tools") when the
+ * phone can't reach home or a mod isn't set up.
  *
  * - Read-only. FAITH may want to change something; the gateway never says yes
  *   for you, so the answer only tells you to confirm it in the FAITH app.
- * - Only your own view: the gateway asks FAITH and Omi as you, never as the
+ * - Only your own view: FAITH and Omi are asked as you, never as the
  *   household, and nothing here reaches the family.
- * - Never offered to the cloud model (BrainChain.toolsFor), and not offered
- *   at all without a gateway.
+ * - Never offered to the cloud model (BrainChain.toolsFor), and a tool is
+ *   offered only when a mod or the gateway can reach its service.
  */
 interface HomeLink {
+    /** The tools this link can serve. */
+    val offers: Set<String> get() = HomeTools.NAMES
+
     /** Omi: a question about your own conversations and memories. */
     fun omiAsk(question: String): ApiResult<String>
 
@@ -37,7 +40,7 @@ object HomeTools {
     /** A small model's context is small: keep each answer short. */
     const val MAX_ANSWER = 700
 
-    const val AWAY = "Home isn't reachable right now (no internet or the gateway is down). Answer from the truck tools, or say you can't check home."
+    const val AWAY = "Home isn't reachable right now (no internet, or home and the gateway don't answer). Answer from the truck tools, or say you can't check home."
 
     private fun question(what: String): JsonObject = buildJsonObject {
         put("type", "object")
@@ -77,5 +80,5 @@ object HomeTools {
             val qq = q(a)
             if (qq.isEmpty()) "Ask a question." else words(home.faithAsk(qq), "FAITH")
         },
-    )
+    ).filter { it.name in home.offers }
 }

@@ -74,11 +74,32 @@ fun SettingsScreen(model: DashModel, padding: PaddingValues, allowBluetooth: () 
         item {
             InfoCard("FAITH") {
                 Field("Address", s.faithUrl, "https://faith.lan") { s = s.copy(faithUrl = it) }
+                Secret("Your FAITH token (fapp_...)", s.faithToken) { s = s.copy(faithToken = it) }
+                if (s.faithToken.isNotBlank() && !s.faithToken.trim().startsWith("fapp_")) {
+                    StatusText("Use your own FAITH client token: it starts with fapp_", error = true)
+                }
+                Text(
+                    "Optional. Lets the truck brain ask FAITH as you. Changes still wait for your Yes in the FAITH app.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        item {
+            InfoCard("Omi") {
+                Field("Omi API address", s.omiUrl, "https://omi.lan") { s = s.copy(omiUrl = it) }
+                Secret("Developer key (omi_dev_...)", s.omiKey) { s = s.copy(omiKey = it) }
+                if (s.omiKey.isNotBlank() && !s.omiKey.trim().startsWith("omi_dev_")) {
+                    StatusText("Use a read-only Omi developer key: it starts with omi_dev_", error = true)
+                }
+                Text(
+                    "Optional. Lets the truck brain search your own Omi conversations. Make the key with conversations:read only.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
         item {
             InfoCard("Gateway (away from home)") {
-                Text("Used when truckd or T.I.T.A.N don't answer on this network.", style = MaterialTheme.typography.bodySmall)
+                Text("Optional. Used when truckd, T.I.T.A.N, FAITH or Omi don't answer on this network.", style = MaterialTheme.typography.bodySmall)
                 Field("Gateway address", s.gatewayUrl, "https://dash.example.com") { s = s.copy(gatewayUrl = it) }
                 if (s.gatewayUrl.isNotBlank() && !s.gatewayUrl.trim().startsWith("https://")) {
                     StatusText("The gateway address must start with https://", error = true)

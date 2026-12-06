@@ -89,8 +89,7 @@ class Gateway(
         val o = parseObject(r.body) ?: return ApiResult.Err("$who sent an odd answer", r.code)
         val text = o.str(field) ?: return ApiResult.Err("$who sent an odd answer", r.code)
         // FAITH wants a Yes for a change: the gateway never gives it, so say where to confirm.
-        val yes = o.str("needs_yes")?.takeIf { it.isNotBlank() }?.let { " (Waiting for your yes in the FAITH app: $it.)" } ?: ""
-        return ApiResult.Ok(text + yes, Path.GATEWAY)
+        return ApiResult.Ok(text + waitingForYes(o.str("needs_yes")), Path.GATEWAY)
     }
 
     companion object {

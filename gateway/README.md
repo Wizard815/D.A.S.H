@@ -1,7 +1,8 @@
 # dash-gateway
 
-The DASH app's gateway: the one HTTPS address the phone reaches from the
-road. It serves [../docs/app/gateway-api.md](../docs/app/gateway-api.md).
+The DASH app's gateway, an optional add-on: the one HTTPS address the phone
+reaches from the road. At home the app uses its mods (truckd, T.I.T.A.N,
+FAITH, Omi) directly and doesn't need it. It serves [../docs/app/gateway-api.md](../docs/app/gateway-api.md).
 The phone sends only its gateway token; the gateway holds its own truckd,
 T.I.T.A.N, Omi and FAITH tokens, so the phone's never leave it.
 
@@ -25,7 +26,7 @@ T.I.T.A.N is for friends and family, and Overseer only reads.
 | `GET /api/v1/atlas/cam/<id>.jpg?w=` | truckd `GET /api/cam/<id>.jpg` |
 | `GET /api/v1/titan/glance` | T.I.T.A.N `GET /api/glance` |
 | `POST /api/v1/omi/ask` | Omi `POST /v1/dev/user/ask` (read-only `omi_dev_` key) |
-| `POST /api/v1/faith/ask` | FAITH `POST /api/chat`, read to `done`; `confirm`/`approval` → `needs_yes`, never confirmed |
+| `POST /api/v1/faith/ask` | FAITH `POST /api/chat`, read to `done`; `confirm`/`approval` summaries → `needs_yes`, never confirmed |
 | `GET /healthz` | no token; `ok` |
 
 ## Settings (env only)

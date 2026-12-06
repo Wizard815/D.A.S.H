@@ -298,13 +298,23 @@ func TestGateway_FaithAskNeverConfirms(t *testing.T) {
 		gw, _, _ := setup(t, faithHome(t,
 			`{"type":"text","delta":"I can turn on the porch light."}`,
 			`{"type":"`+typ+`","id":"k1","summary":"turn on Porch light"}`,
-			"hang"))
+			`{"type":"done","text":"I'll turn on the porch light once you tap Yes."}`))
 		code, body, _ := call(t, gw, "POST", "/api/v1/faith/ask", `{"text":"Porch light on"}`, tok)
 		var out map[string]string
 		json.Unmarshal([]byte(body), &out)
-		if code != 200 || out["needs_yes"] != "turn on Porch light" || out["text"] != "I can turn on the porch light." {
+		if code != 200 || out["needs_yes"] != "turn on Porch light" || out["text"] != "I'll turn on the porch light once you tap Yes." {
 			t.Fatal(typ, code, body)
 		}
+	}
+}
+
+func TestGateway_FaithConfirmThenTimeoutKeepsTheYes(t *testing.T) {
+	gw, _, _ := setup(t, faithHome(t,
+		`{"type":"text","delta":"Porch light"}`,
+		`{"type":"confirm","id":"k1","summary":"turn on Porch light"}`, "hang"))
+	code, body, _ := call(t, gw, "POST", "/api/v1/faith/ask", `{"text":"Porch light on"}`, tok)
+	if code != 200 || !strings.Contains(body, `"needs_yes":"turn on Porch light"`) {
+		t.Fatal(code, body)
 	}
 }
 

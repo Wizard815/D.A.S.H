@@ -81,9 +81,11 @@ T.I.T.A.N's `GET /api/glance`, passed through as is.
 
 ## Home tools (the truck brain calls home)
 
-The truck brain on the phone (docs/app/offline-brain.md) can ask your own
-servers through the gateway. The gateway holds the Omi, T.I.T.A.N and FAITH
-tokens; the phone sends only its gateway token.
+The truck brain on the phone (docs/app/offline-brain.md) asks your own
+servers through the app's mods first (Omi, T.I.T.A.N, FAITH, with the
+phone's own tokens). When they don't answer, it asks the gateway, which holds
+its own Omi, T.I.T.A.N and FAITH tokens; then the phone sends only its
+gateway token.
 
 | Tool | Gateway route | The gateway calls |
 | --- | --- | --- |
@@ -94,8 +96,9 @@ tokens; the phone sends only its gateway token.
 Rules for the gateway:
 
 - **Read only.** When FAITH answers with a `confirm` or `approval` event, put
-  its summary in `needs_yes` and stop. Never call `/api/chat/confirm` or
-  `/api/approvals`: the change waits for your Yes in the FAITH app.
+  its summary in `needs_yes` and read on to `done` for FAITH's own words.
+  Never call `/api/chat/confirm` or `/api/approvals`: the change waits for
+  your Yes in the FAITH app.
 - **Only you.** Use your own FAITH and Omi tokens, never the household's or
   anyone else's. The answers go to your phone only.
 - Keep answers short (the app cuts them at 700 characters anyway) and give up

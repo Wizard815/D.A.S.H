@@ -27,13 +27,16 @@ DASH / S.C.R.E.E.N / voice ──> truckd (Pi) ──> home FAITH/Argos   when h
   fob module's status. Mods add their own read tools once they've been heard:
   Power (`power_status`), Lights (`lights_status`), Mesh (`mesh_friends`), so a
   small model only sees the tools for what your truck has. Lock, unlock and start stay buttons on the Fob page.
-- **It can call home, read only.** With a gateway set up (Settings, Gateway),
-  three more tools ask your own servers through it: `omi_search` (your Omi
-  conversations), `homelab_status` (T.I.T.A.N) and `ask_faith` (FAITH as you;
-  a change waits for your Yes in the FAITH app). The gateway holds those
-  tokens, not the phone. The cloud model never gets these tools, and with no
-  internet they answer "Home isn't reachable"
-  ([gateway-api.md](gateway-api.md), "Home tools"). No family data.
+- **It can call home, read only, through the mods.** `omi_search` (your Omi
+  conversations, Omi mod), `homelab_status` (T.I.T.A.N mod) and `ask_faith`
+  (FAITH mod, as you; a change waits for your Yes in the FAITH app). Each
+  tool is offered only when its mod is set up in Settings (Omi: address and a
+  read-only `omi_dev_` key; FAITH: your own `fapp_` token) or a gateway is.
+  The mods are asked first; when they don't answer (you're away from home)
+  and a gateway is set, the gateway asks for you with its own tokens
+  ([gateway-api.md](gateway-api.md), "Home tools"). The gateway is optional.
+  The cloud model never gets these tools, and with no way home they answer
+  "Home isn't reachable". No family data.
 
 ## Set it up (once)
 
