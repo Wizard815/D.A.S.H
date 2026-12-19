@@ -279,6 +279,18 @@ sends it to the bridge over the UART only: `{"m":"bridge","t":"key","k":"<64 hex
 answered with `{"m":"bridge","t":"key","ok":1}`. The bridge keeps it in flash,
 so it survives power loss; `BRIDGE_START_KEY` is only the first one.
 
+### Firmware updates from truckd
+
+truckd can send the bridge new firmware over the same UART, when Atlas is
+parked at home (A.T.L.A.S
+[docs/updates.md](https://github.com/Wizard815/A.T.L.A.S/blob/main/docs/updates.md)):
+an `ota` frame with the size and SHA-256, then `otad` chunks of 128 bytes,
+each answered with the bytes taken so far. The image goes into the spare OTA
+slot, and the bridge switches only when the SHA-256 matches. It never asks
+the Pi to shut down mid-update, and gives up after 30 s of silence. There's
+no rollback on the ESP: if new firmware is broken, flash it by hand.
+The OTA file is PlatformIO's `firmware.bin`, not the merged image at 0x0.
+
 `tools/atlas-sign.sh <key>` prints a signed request for testing, for example
 with nRF Connect on a phone.
 

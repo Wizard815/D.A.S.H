@@ -45,7 +45,10 @@
 #if !CONFIG_IDF_TARGET_ESP32C3
 #include <driver/rtc_io.h>
 #endif
+#include <mbedtls/base64.h>
 #include <mbedtls/md.h>
+#include <mbedtls/sha256.h>
+#include <Update.h>
 #include <Preferences.h>
 #include <Wire.h>
 #include <fob_core.h>
@@ -779,6 +782,91 @@ void scanMode() {
   sleepNow(false, 0);
 }
 
+// ---------- firmware updates from truckd (A.T.L.A.S docs/updates.md) ----------
+// UART only. truckd sends {"m":"bridge","t":"ota","size":N,"sha":"<64 hex>"}
+// then {"m":"bridge","t":"otad","o":offset,"d":"<base64, <=128 bytes>"} one at a
+// time; each gets {"m":"bridge","t":"ota","ok":1,"next":<bytes so far>}. The
+// image goes to the spare OTA slot; only when every byte is in and the
+// SHA-256 matches does the bridge switch to it and restart. A wrong offset
+// just answers "next" again, so truckd can resend after a lost line.
+struct Ota {
+  bool on;
+  size_t size, got;
+  uint8_t want[32];
+  uint32_t lastMs;
+  mbedtls_sha256_context sha;
+} ota = {};
+constexpr uint32_t kOtaIdleMs = 30000;
+
+void otaAnswer(bool ok, const char* err, size_t next, bool done) {
+  char out[128];
+  if (ok)
+    snprintf(out, sizeof out, "{\"m\":\"bridge\",\"t\":\"ota\",\"ok\":1,\"next\":%u%s}", (unsigned)next, done ? ",\"done\":1" : "");
+  else
+    snprintf(out, sizeof out, "{\"m\":\"bridge\",\"t\":\"ota\",\"ok\":0,\"err\":\"%s\"}", err);
+  sendLine(out);
+}
+
+void otaStop() {
+  if (!ota.on) return;
+  Update.abort();
+  mbedtls_sha256_free(&ota.sha);
+  ota.on = false;
+}
+
+void otaFail(const char* err) {
+  otaStop();
+  Serial.printf("ota: %s; the old firmware keeps running\n", err);
+  otaAnswer(false, err, 0, false);
+}
+
+void otaStart(JsonDocument& doc) {
+  otaStop();
+  size_t size = doc["size"] | 0;
+  const char* sha = doc["sha"] | "";
+  if (!size || !isHexKey(sha)) return otaFail("need size and a 64-hex sha");
+  for (int i = 0; i < 32; i++) {
+    char h[3] = {sha[i * 2], sha[i * 2 + 1], 0};
+    ota.want[i] = (uint8_t)strtoul(h, nullptr, 16);
+  }
+  if (!Update.begin(size, U_FLASH)) return otaFail("no room for that image in the spare slot");
+  mbedtls_sha256_init(&ota.sha);
+  mbedtls_sha256_starts(&ota.sha, 0);
+  ota.on = true;
+  ota.size = size;
+  ota.got = 0;
+  ota.lastMs = millis();
+  Serial.printf("ota: taking %u bytes (%s)\n", (unsigned)size, (const char*)(doc["v"] | "?"));
+  otaAnswer(true, nullptr, 0, false);
+}
+
+void otaData(JsonDocument& doc) {
+  if (!ota.on) return otaFail("no update started");
+  size_t off = doc["o"] | (size_t)-1;
+  if (off != ota.got) return otaAnswer(true, nullptr, ota.got, false);
+  const char* d = doc["d"] | "";
+  uint8_t buf[192];
+  size_t n = 0;
+  if (mbedtls_base64_decode(buf, sizeof buf, &n, (const uint8_t*)d, strlen(d)) != 0 || n == 0) return otaFail("bad data");
+  if (ota.got + n > ota.size) return otaFail("more data than the size");
+  if (Update.write(buf, n) != n) return otaFail("couldn't write the flash");
+  mbedtls_sha256_update(&ota.sha, buf, n);
+  ota.got += n;
+  ota.lastMs = millis();
+  if (ota.got < ota.size) return otaAnswer(true, nullptr, ota.got, false);
+  uint8_t sum[32];
+  mbedtls_sha256_finish(&ota.sha, sum);
+  if (memcmp(sum, ota.want, 32) != 0) return otaFail("sha doesn't match");
+  mbedtls_sha256_free(&ota.sha);
+  ota.on = false;
+  if (!Update.end(true)) return otaFail("the new image didn't check out");
+  otaAnswer(true, nullptr, ota.got, true);
+  Serial.println("ota: new firmware in; restarting");
+  uart.flush();
+  delay(200);
+  ESP.restart();
+}
+
 // ---------- bridge mode ----------
 void handleOwn(JsonDocument& doc) {
   const char* t = doc["t"] | "";
@@ -786,6 +874,10 @@ void handleOwn(JsonDocument& doc) {
     char out[96];
     snprintf(out, sizeof out, "{\"m\":\"bridge\",\"t\":\"pong\",\"mac\":\"%s\",\"dash\":%s}", WiFi.macAddress().c_str(), haveDash ? "true" : "false");
     sendLine(out);
+  } else if (!strcmp(t, "ota")) {
+    otaStart(doc);
+  } else if (!strcmp(t, "otad")) {
+    otaData(doc);
   } else if (!strcmp(t, "key")) {
     // A new start key from truckd (POST /api/start-key/rotate). Only over the
     // UART, the wire from the Pi: never over ESP-NOW or Bluetooth.
@@ -971,6 +1063,9 @@ void bridgeMode() {
       alerted = false;
       powerWhy = Why::Acc;
       emergencyCharging("ignition on");
+    } else if (ota.on) {
+      // Never ask for a shutdown in the middle of a firmware update.
+      if (millis() - ota.lastMs > kOtaIdleMs) otaFail("truckd stopped sending");
     } else if (!offAskedAt) {
       if (hadAcc && !accOffAt) accOffAt = now | 1;
       if (batteryLow()) offWhy = "lowbatt";
@@ -998,6 +1093,7 @@ void bridgeMode() {
     if (digitalRead(BRIDGE_AWAKE_PIN) == LOW) {
       if (!lowSince) lowSince = millis() | 1;
       if (millis() - lowSince > kAsleepAfterMs) {
+        otaStop();
         esp_now_deinit();
         piOff("the Pi shut down");
         Serial.println("bridge: the Pi is off; scan mode");
