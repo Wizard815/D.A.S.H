@@ -86,6 +86,8 @@ One key signs every release, forever. Android refuses an update signed with a di
 - It lives in the repository secrets `DASH_KEYSTORE_B64` (the `.jks` file, base64) and `DASH_KEYSTORE_PASSWORD`. The alias is `dash` (override with `DASH_KEY_ALIAS`). Keep a backup of the `.jks` and its password somewhere safe.
 - Without those secrets the run still builds an APK, signed with a throwaway key, and makes **no** release.
 - Never make a new key.
+- Added the secrets after the last change to `android/`? Open **Actions → android → Run workflow** on main to make the first release.
+- The version number is the workflow's run number. Don't rename or delete `.github/workflows/android.yml`: the count would start again at 1, and phones refuse an older version.
 
 ## Build
 

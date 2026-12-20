@@ -62,6 +62,8 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main' && needs.build.outputs.signed == 'yes'
     runs-on: ubuntu-24.04
+    # one release at a time, in order: two quick merges must not race on apps-latest
+    concurrency: { group: android-release, cancel-in-progress: false }
     permissions:
       contents: write
     steps:
@@ -76,8 +78,13 @@ jobs:
           V: ${{ needs.build.outputs.version }}
         run: |
           notes="Install DASH-android.apk on the phone (allow installs from your browser or Obtainium once). Built from ${GITHUB_SHA::7}. See docs/app/README.md."
-          gh release create "android-v$V" out/DASH-android.apk --target "$GITHUB_SHA" --latest \
-            --title "DASH for Android $V" --notes "$notes"
+          # a re-run of the same build keeps its version: replace the APK instead of failing
+          if gh release view "android-v$V" >/dev/null 2>&1; then
+            gh release upload "android-v$V" out/DASH-android.apk --clobber
+          else
+            gh release create "android-v$V" out/DASH-android.apk --target "$GITHUB_SHA" --latest \
+              --title "DASH for Android $V" --notes "$notes"
+          fi
           gh release delete apps-latest --yes --cleanup-tag >/dev/null 2>&1 || true
           gh release create apps-latest out/DASH-android.apk --prerelease --latest=false --target "$GITHUB_SHA" \
             --title "DASH app (latest from main, $V)" --notes "$notes"
