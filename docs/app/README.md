@@ -69,6 +69,26 @@ Omi don't answer on the phone's network, the app asks the gateway instead, and w
 Bluetooth range it reads recent reports from it every 30 s. The API is in
 [gateway-api.md](gateway-api.md).
 
+## Get the APK
+
+Every change to `android/` on main makes a release with **DASH-android.apk**, signed with DASH's one permanent key, so each new one installs over the last and keeps your settings and pairing.
+
+**With Obtainium (updates by themselves):** tap **Add App**, paste `https://github.com/Wizard815/D.A.S.H`, set **Filter release titles by regular expression** to `^DASH for Android`, then **Add** and **Install**. Obtainium tells you when a newer `android-v0.2.<n>` is out.
+
+**By hand:** download DASH-android.apk from the newest *DASH for Android* release, or the fixed link `https://github.com/Wizard815/D.A.S.H/releases/download/apps-latest/DASH-android.apk`. Open it on the phone and allow installing from that app once.
+
+Pull requests and other branches build it too (**Actions → android**, **dash-android-apk**), for testing only; they make no release.
+
+### Signing key
+
+One key signs every release, forever. Android refuses an update signed with a different key: you'd have to uninstall and set the app up again.
+
+- It lives in the repository secrets `DASH_KEYSTORE_B64` (the `.jks` file, base64) and `DASH_KEYSTORE_PASSWORD`. The alias is `dash` (override with `DASH_KEY_ALIAS`). Keep a backup of the `.jks` and its password somewhere safe.
+- Without those secrets the run still builds an APK, signed with a throwaway key, and makes **no** release.
+- Never make a new key.
+- Added the secrets after the last change to `android/`? Open **Actions → android → Run workflow** on main to make the first release.
+- The version number is the workflow's run number. Don't rename or delete `.github/workflows/android.yml`: the count would start again at 1, and phones refuse an older version.
+
 ## Build
 
 Needs JDK 17 or newer and the Android SDK (platform 36).
