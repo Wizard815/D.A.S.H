@@ -55,6 +55,12 @@ class DashModel(app: Application) : AndroidViewModel(app) {
     private val _settings = MutableStateFlow(store.load())
     val settings: StateFlow<Settings> = _settings.asStateFlow()
 
+    /** What's typed on the Settings tab and not saved yet. Kept here, not in the screen,
+     *  so switching tabs doesn't throw it away. Saving (or a new load) replaces it. */
+    private val _draft = MutableStateFlow(_settings.value)
+    val draft: StateFlow<Settings> = _draft.asStateFlow()
+    fun edit(s: Settings) { _draft.value = s }
+
     val reports: ReportStore = Shared.reports
     private val reportsBle = ReportsBle(app) { onBleFrame(it) }
     val link: StateFlow<LinkState> = reportsBle.state
@@ -93,6 +99,7 @@ class DashModel(app: Application) : AndroidViewModel(app) {
     fun save(s: Settings) {
         store.save(s)
         _settings.value = store.load()
+        _draft.value = _settings.value
         if (_settings.value.brainOn) BrainService.start(getApplication()) else BrainService.stop(getApplication())
         refreshAll()
     }
