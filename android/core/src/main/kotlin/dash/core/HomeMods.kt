@@ -44,12 +44,31 @@ class FaithHttp(url: String, private val token: String, private val http: Http) 
             put("spoken", true)
         }.toString()
         val r = http.send("POST", "$base/api/chat", token, body)
-        if (r.code == 401 || r.code == 403) return ApiResult.Err("FAITH refused the token: sign in again under FAITH in Settings", r.code)
+        if (r.code == 401 || r.code == 403) return ApiResult.Err(REFUSED, r.code)
         if (r.code != 200) return ApiResult.Err(errorWords(r, "FAITH"), r.code)
         return readStream(r.body)
     }
 
     companion object {
+        const val REFUSED = "FAITH refused the token: paste a new fapp_ token under FAITH in Settings"
+
+        /** The FAITH card: is FAITH up, and (when a token is set) does it still know this phone's token?
+         *  true = all good, false = needs a look, with words for the card. */
+        fun status(url: String, token: String, http: Http): Pair<Boolean, String> {
+            val base = url.trim().trimEnd('/')
+            val h = http.send("GET", "$base/api/health", null, null)
+            if (h.code < 0) return false to "FAITH isn't answering. Check that its container is running"
+            if (h.code != 200) return false to "FAITH answered ${h.code}"
+            if (token.isBlank()) return true to "Answering"
+            val me = http.send("GET", "$base/api/me", token.trim(), null)
+            return when {
+                me.code == 200 -> true to "Answering"
+                me.code == 401 || me.code == 403 -> false to REFUSED
+                me.code < 0 -> false to "FAITH isn't answering. Check that its container is running"
+                else -> false to "FAITH answered ${me.code} to the token"
+            }
+        }
+
         /** FAITH's `data: {json}` lines → the answer, with any Yes it waits for. */
         fun readStream(text: String): ApiResult<String> {
             val sb = StringBuilder()
