@@ -48,6 +48,16 @@
             </intent-filter>
         </activity>
 
+        <!-- Home screen widgets (DashWidgets.kt, docs/widgets.md). -->
+        <receiver android:name=".TruckWidgetProvider" android:exported="true" android:label="@string/widget_truck">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_truck" />
+        </receiver>
+        <receiver android:name=".HomeWidgetProvider" android:exported="true" android:label="@string/widget_home">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_home" />
+        </receiver>
+
         <service
             android:name=".brain.BrainService"
             android:exported="false"

@@ -69,6 +69,24 @@ Omi don't answer on the phone's network, the app asks the gateway instead, and w
 Bluetooth range it reads recent reports from it every 30 s. The API is in
 [gateway-api.md](gateway-api.md).
 
+## Home screen widgets
+
+Two widgets, in Android's widget list under DASH:
+
+- **Truck**: Atlas's one line (the same as its Home card) and how long ago
+  DASH heard it. Red with "needs a look" when something is wrong. Tap opens
+  the Atlas tab.
+- **Home**: T.I.T.A.N's one line and its age. Tap opens the T.I.T.A.N tab.
+
+They are drawn from what the app already has: the last Atlas report over
+Bluetooth, and the last T.I.T.A.N check. The Home widget also asks T.I.T.A.N
+again about every 30 minutes. The Truck widget never asks the truck; it only
+updates while the app hears DASH.
+
+What goes wrong: an old "heard 3 h ago" means the app hasn't heard DASH (or
+T.I.T.A.N) since. Open the app near DASH. A blank widget after a reinstall
+fills on the next report.
+
 ## Get the APK
 
 Every change to `android/` on main makes a release with **DASH-android.apk**, signed with DASH's one permanent key, so each new one installs over the last and keeps your settings and pairing.
