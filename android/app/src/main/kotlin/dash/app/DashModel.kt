@@ -372,12 +372,8 @@ class DashModel(app: Application) : AndroidViewModel(app) {
             _faith.value = FaithState(null, "Not set up. Add FAITH's address in Settings")
             return
         }
-        val r = withContext(Dispatchers.IO) { http.send("GET", "$url/api/health", null, null) }
-        _faith.value = when {
-            r.code == 200 -> FaithState(true, "Answering")
-            r.code < 0 -> FaithState(false, "FAITH isn't answering. Check that its container is running")
-            else -> FaithState(false, "FAITH answered ${r.code}")
-        }
+        val (ok, words) = withContext(Dispatchers.IO) { dash.core.FaithHttp.status(url, _settings.value.faithToken, http) }
+        _faith.value = FaithState(ok, words)
     }
 
     init {

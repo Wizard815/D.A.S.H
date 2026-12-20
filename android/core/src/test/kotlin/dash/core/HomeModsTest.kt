@@ -108,4 +108,18 @@ class HomeModsTest {
     fun nothingSetUp_offersNoHomeTools() {
         assertEquals(null, ModHomeLink.of(null, null, null, null))
     }
+
+    @Test
+    fun faithCard_checksTheTokenToo() {
+        var me = 200
+        val net = FakeHome { _, path, _ -> if (path == "/api/health") HttpReply(200, "{}") else HttpReply(me, "{}") }
+        assertEquals(true to "Answering", FaithHttp.status("http://faith.lan/", "", net))
+        assertEquals(true to "Answering", FaithHttp.status("http://faith.lan", "fapp_me", net))
+        assertEquals("http://faith.lan/api/me", net.calls.last().first)
+        assertEquals("fapp_me", net.calls.last().second)
+        me = 401
+        assertEquals(false to FaithHttp.REFUSED, FaithHttp.status("http://faith.lan", "fapp_gone", net))
+        val down = FakeHome { _, _, _ -> HttpReply(-1, "") }
+        assertFalse(FaithHttp.status("http://faith.lan", "fapp_me", down).first)
+    }
 }
