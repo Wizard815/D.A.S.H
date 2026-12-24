@@ -15,6 +15,7 @@ import dash.app.ble.ReportsBle
 import dash.core.ApiResult
 import dash.core.AskFrom
 import dash.core.BrainMsg
+import dash.core.Atlas
 import dash.core.AtlasOwner
 import dash.core.FOB_EXP_AHEAD_S
 import dash.core.FallbackAtlas
@@ -216,7 +217,7 @@ class DashModel(app: Application) : AndroidViewModel(app) {
         _titan.value = _titan.value.copy(busy = true)
         val r = withContext(Dispatchers.IO) { titanBoard().glance() }
         _titan.value = when (r) {
-            is ApiResult.Ok -> Fetched(r.value, via = r.path.words)
+            is ApiResult.Ok -> Fetched(r.value, via = r.path.words).also { DashWidgets.save(getApplication(), "home", DashWidgets.Snap(r.value.summary, r.value.down > 0, System.currentTimeMillis())) }
             is ApiResult.Err -> _titan.value.copy(error = r.words, busy = false)
         }
     }
@@ -378,6 +379,14 @@ class DashModel(app: Application) : AndroidViewModel(app) {
 
     init {
         if (_settings.value.brainOn) runCatching { BrainService.start(app) }
+        // The Truck widget shows Atlas's last word; saved when it changes (DashWidgets.kt).
+        viewModelScope.launch {
+            reports.state.collect { r ->
+                val heard = r.heardAtMs["atlas"] ?: return@collect
+                val (line, warn) = Atlas.summary(r, System.currentTimeMillis(), _settings.value.units)
+                DashWidgets.save(app, "truck", DashWidgets.Snap(line, warn, heard))
+            }
+        }
     }
 
     override fun onCleared() {

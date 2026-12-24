@@ -32,8 +32,10 @@ enum class Tab(val label: String, val icon: Int) {
 }
 
 @Composable
-fun DashApp(model: DashModel) {
+fun DashApp(model: DashModel, startTab: Tab? = null, opened: () -> Unit = {}) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    // A home screen widget opens its own tab.
+    LaunchedEffect(startTab) { if (startTab != null) { tab = startTab; opened() } }
     val ctx = LocalContext.current
     val askBle = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
         if (got.values.all { it }) model.startBluetooth()

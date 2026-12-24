@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">DASH</string>
+    <string name="widget_truck">DASH: Truck</string>
+    <string name="widget_truck_about">Atlas\'s last word about the truck, and how long ago DASH heard it.</string>
+    <string name="widget_home">DASH: Home</string>
+    <string name="widget_home_about">T.I.T.A.N\'s glance: what\'s up or down at home.</string>
 </resources>
