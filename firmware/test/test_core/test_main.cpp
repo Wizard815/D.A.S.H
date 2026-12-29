@@ -1,6 +1,7 @@
 // Host tests for lib/dash_core. Run: pio test -e native
 #include <unity.h>
 
+#include "screens.h"
 #include "backoff.h"
 #include "battery.h"
 #include "button.h"
@@ -1159,6 +1160,53 @@ void test_cfg_line() {
   TEST_ASSERT_FALSE(dash::parseCfgLine("k=this value is far too long for it", k, sizeof k, v, sizeof v));
 }
 
+static void test_screen_frames() {
+  uint8_t pct = 0;
+  auto p = [&](const char* j) { return dash::parseScreenFrame(j, strlen(j), pct); };
+  TEST_ASSERT_TRUE(p("{\"m\":\"watch\",\"t\":\"req\"}") == dash::ScreenMsg::Req);
+  TEST_ASSERT_TRUE(p("{\"m\":\"screen\",\"t\":\"bat\",\"pct\":80}") == dash::ScreenMsg::Bat);
+  TEST_ASSERT_EQUAL_UINT8(80, pct);
+  TEST_ASSERT_TRUE(p("{\"m\":\"watch\",\"t\":\"bat\",\"pct\":101}") == dash::ScreenMsg::None);
+  // A screen can't speak for another mod.
+  TEST_ASSERT_TRUE(p("{\"m\":\"atlas\",\"t\":\"req\"}") == dash::ScreenMsg::None);
+}
+
+static void test_screen_feed() {
+  dash::ScreenFeed feed;
+  char f[dash::kFrameMax + 1];
+  TEST_ASSERT_EQUAL(0, feed.next(0, 0, 0, f, sizeof f));
+  feed.summary("titan", "All 12 up");
+  feed.summary("mesh", "ignored");
+  TEST_ASSERT_TRUE(feed.next(0, 1000, 0, f, sizeof f) > 0);
+  TEST_ASSERT_EQUAL_STRING("{\"m\":\"titan\",\"t\":\"sum\",\"s\":\"All 12 up\"}", f);
+  TEST_ASSERT_EQUAL(0, feed.next(0, 1001, 0, f, sizeof f));
+  // A change inside the gap waits; an alert doesn't.
+  feed.summary("titan", "Plex is down");
+  const char* a = "{\"m\":\"atlas\",\"t\":\"alert\",\"id\":\"a_1\",\"lvl\":2}";
+  feed.alert(a, strlen(a), true);
+  TEST_ASSERT_TRUE(feed.next(0, 2000, 0, f, sizeof f) > 0);
+  TEST_ASSERT_EQUAL_STRING(a, f);
+  TEST_ASSERT_EQUAL(0, feed.next(0, 2001, 0, f, sizeof f));
+  TEST_ASSERT_TRUE(feed.next(0, 1000 + dash::ScreenFeed::kMinGapMs, 0, f, sizeof f) > 0);
+  // Asking gets everything current again, the open alert first.
+  feed.refresh(0);
+  TEST_ASSERT_TRUE(feed.next(0, 30000, 0, f, sizeof f) > 0);
+  TEST_ASSERT_EQUAL_STRING(a, f);
+  TEST_ASSERT_TRUE(feed.next(0, 30000, 0, f, sizeof f) > 0);
+  // A cleared alert goes out once, and not to a screen that asks later.
+  const char* c = "{\"m\":\"atlas\",\"t\":\"alert\",\"id\":\"a_1\",\"lvl\":0}";
+  feed.alert(c, strlen(c), false);
+  TEST_ASSERT_TRUE(feed.next(0, 40000, 0, f, sizeof f) > 0);
+  TEST_ASSERT_EQUAL_STRING(c, f);
+  feed.refresh(1);
+  TEST_ASSERT_TRUE(feed.next(1, 40000, 0, f, sizeof f) > 0);
+  TEST_ASSERT_NOT_NULL(strstr(f, "titan"));
+  // Forgetting a line stops it.
+  feed.summary("titan", "");
+  feed.refresh(1);
+  TEST_ASSERT_EQUAL(0, feed.next(1, 60000, 0, f, sizeof f));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_cfg_line);
@@ -1229,5 +1277,7 @@ int main() {
   RUN_TEST(test_report_alert_frame);
   RUN_TEST(test_report_ble_name);
   RUN_TEST(test_report_summary_gate);
+  RUN_TEST(test_screen_frames);
+  RUN_TEST(test_screen_feed);
   return UNITY_END();
 }

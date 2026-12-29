@@ -7,6 +7,7 @@
 #include <time.h>
 
 #include "ble_reports.h"
+#include "reports.h"
 #include "config.h"
 #include "devcfg.h"
 #include "espnow_bus.h"
@@ -97,7 +98,7 @@ void AtlasMod::loop(uint32_t now, bool netUp) {
     lastSum_ = now;
     char line[96];
     dash::atlasSummary(st_, now, unixNow(now), units(), line, sizeof line, nullptr);
-    ble_reports::summary(id(), line);
+    reports::summary(id(), line);
   }
   if (open_ && page_ == 3 && fobReachable() && (int32_t)(now - fobNext_) >= 0) fobFetch(now);
 }
@@ -159,7 +160,7 @@ void AtlasMod::onFrame(const char* json, size_t len, dash::Via via, uint32_t now
     // A new alert buzzes and lights; a cleared one stops.
     hw::alert(dash::alertSignal(st_.alertLvl && !st_.alertSeen ? st_.alertLvl : 0));
   }
-  if (f == dash::AtlasFrame::Alert) ble_reports::atlasAlert(json, len, st_);  // to the phone at once
+  if (f == dash::AtlasFrame::Alert) reports::atlasAlert(json, len, st_);  // to the phone at once
   if (f == dash::AtlasFrame::Att && len <= dash::kFrameMax && now - lastAttBle_ >= 1000) {
     lastAttBle_ = now;  // tilt to the phone once a second (it comes 10 times)
     ble_reports::frame(json, len);

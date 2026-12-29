@@ -4,7 +4,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
-#include "ble_reports.h"
+#include "reports.h"
 #include "config.h"
 #include "gfx.h"
 
@@ -105,7 +105,7 @@ void TitanMod::fetch() {
   // The phone gets the Home card's words when they change.
   dash::HomeCard c;
   homeCard(c, millis());
-  ble_reports::summary(id(), c.line);
+  reports::summary(id(), c.line);
 }
 
 bool TitanMod::homeCard(dash::HomeCard& c, uint32_t) const {

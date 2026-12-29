@@ -50,6 +50,12 @@
 #define DASH_ATLAS_PEER_MAC ""
 #define DASH_ESPNOW_KEY ""
 
+// ---- Screens: the watch and the truck screen (docs/mods/screens.md). ----
+// Their Wi-Fi MACs. DASH sends them alerts and summaries by ESP-NOW, not
+// encrypted. Leave empty to leave the mod off.
+#define DASH_WATCH_PEER_MAC ""
+#define DASH_SCREEN_PEER_MAC ""
+
 // ---- T.I.T.A.N (the homelab status board mod). Optional. ----
 // T.I.T.A.N's address and its TITAN_GLANCE_TOKEN (read-only). For https,
 // also set DASH_TITAN_CA_PEM like DASH_FAITH_CA_PEM above.

@@ -21,6 +21,10 @@ bool addPeer(const char* mac);
 // `from` gets the sender's MAC.
 bool next(char* buf, size_t bufSize, size_t& len, uint8_t from[6]);
 
+// Adds a companion screen (watch, truck screen): never encrypted, and it
+// doesn't change who else is heard.
+bool addScreenPeer(const char* mac);
+
 // Sends to one peer (added with addPeer) or, with mac null, to every peer.
 bool send(const uint8_t* mac, const char* json, size_t len);
 

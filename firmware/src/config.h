@@ -39,6 +39,12 @@
 #ifndef DASH_ATLAS_PEER_MAC
 #define DASH_ATLAS_PEER_MAC ""  // the bridge's MAC; empty: hear any ESP-NOW sender
 #endif
+#ifndef DASH_WATCH_PEER_MAC
+#define DASH_WATCH_PEER_MAC ""  // the watch's Wi-Fi MAC; empty: no watch (docs/mods/screens.md)
+#endif
+#ifndef DASH_SCREEN_PEER_MAC
+#define DASH_SCREEN_PEER_MAC ""  // S.C.R.E.E.N's Wi-Fi MAC; empty: none
+#endif
 #ifndef DASH_ATLAS_SHARE_PW
 #define DASH_ATLAS_SHARE_PW ""  // copyparty "dash" account password; empty: no sync to Atlas
 #endif
