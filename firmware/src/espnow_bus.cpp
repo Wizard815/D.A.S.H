@@ -92,6 +92,17 @@ bool addPeer(const char* mac) {
   return true;
 }
 
+bool addScreenPeer(const char* mac) {
+  if (!started) return false;
+  esp_now_peer_info_t p = {};
+  if (!parseMac(mac, p.peer_addr)) return false;
+  // Already there as a screen (begin ran again); an encrypted one is the bridge.
+  esp_now_peer_info_t had = {};
+  if (esp_now_get_peer(p.peer_addr, &had) == ESP_OK) return !had.encrypt;
+  p.ifidx = WIFI_IF_STA;
+  return esp_now_add_peer(&p) == ESP_OK;
+}
+
 bool next(char* buf, size_t n, size_t& len, uint8_t from[6]) {
   bool got = false;
   portENTER_CRITICAL(&mux);

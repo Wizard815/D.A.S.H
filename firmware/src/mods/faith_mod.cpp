@@ -1,6 +1,6 @@
 #include "faith_mod.h"
 
-#include "ble_reports.h"
+#include "reports.h"
 #include "config.h"
 #include "gfx.h"
 
@@ -211,7 +211,7 @@ void FaithMod::loop(uint32_t now, bool netUp) {
     lastSum = now;
     dash::HomeCard c;
     homeCard(c, now);
-    ble_reports::summary(id(), c.line);
+    reports::summary(id(), c.line);
   }
 }
 

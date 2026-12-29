@@ -44,6 +44,7 @@
 #if DASH_MOD_HA
 #include "ha_mod.h"
 #endif
+#include "screens_mod.h"
 
 namespace mods {
 
@@ -74,6 +75,9 @@ TitanMod titan;
 #endif
 #if DASH_MOD_HA
 HaMod ha;
+#endif
+#if DASH_MOD_SCREENS
+ScreensMod screensMod;
 #endif
 
 void add(dash::ModList& list, dash::Registry& links, dash::Mod* m) {
@@ -115,6 +119,9 @@ void addAll(dash::ModList& list, dash::Registry& links) {
 #if DASH_MOD_HA
   add(list, links, &ha);
 #endif
+#if DASH_MOD_SCREENS
+  add(list, links, &screensMod);
+#endif
   // Next: Overseer, Argos (docs/mods/README.md).
   // Three or more with a screen share a "Mods" tab.
 }
@@ -132,7 +139,8 @@ void pump(dash::ModList& list, uint32_t now) {
   size_t len;
   uint8_t from[6];
   // A few per pass, so a chatty sender can't hold up the screen.
-  for (int i = 0; i < 4 && espnow::next(buf, sizeof buf, len, from); i++) list.route(buf, len, dash::Via::EspNow, now);
+  for (int i = 0; i < 4 && espnow::next(buf, sizeof buf, len, from); i++)
+    if (!screens::take(from, buf, len, now)) list.route(buf, len, dash::Via::EspNow, now);
 }
 
 }  // namespace mods
