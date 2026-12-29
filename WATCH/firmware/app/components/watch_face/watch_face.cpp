@@ -5,6 +5,7 @@
 #include "nvs.h"
 #include "face_config.h"
 #include "system_status.hpp"
+#include "clock_keep.h"
 #include "watch_face.h"
 
 namespace {
@@ -207,6 +208,7 @@ void tick(lv_timer_t *) {
 
 void watch_face_start(lv_display_t *display) {
     display_ = display;
+    clock_keep_start();
     load();
     build();
     lv_timer_create(tick, 500, nullptr);
