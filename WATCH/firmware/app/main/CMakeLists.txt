@@ -16,6 +16,7 @@ idf_component_register(
         storage_service
         system_status
         watch_face
+        watch_link
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-missing-field-initializers)

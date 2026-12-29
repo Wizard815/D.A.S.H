@@ -27,6 +27,13 @@
     <!-- Hold to talk: the question is recorded and turned into words on this phone (Whisper in Termux). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- The DASH watch (WATCH/docs/link.md): added as a companion "watch", which lets DASH
+         say who is calling and answer from the wrist. -->
+    <uses-permission android:name="android.permission.REQUEST_COMPANION_PROFILE_WATCH" />
+    <uses-permission android:name="android.permission.MANAGE_ONGOING_CALLS" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
+
     <queries>
         <package android:name="com.termux" />
     </queries>
@@ -57,6 +64,20 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_home" />
         </receiver>
+
+        <service
+            android:name=".watch.WatchCallService"
+            android:exported="true"
+            android:permission="android.permission.BIND_INCALL_SERVICE">
+            <intent-filter><action android:name="android.telecom.InCallService" /></intent-filter>
+        </service>
+        <service
+            android:name=".watch.WatchNotificationService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+        </service>
 
         <service
             android:name=".brain.BrainService"

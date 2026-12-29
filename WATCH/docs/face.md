@@ -9,5 +9,5 @@ Unknown fields are ignored; a wrong type or value rejects the whole message.
 | `seconds` | true, false | true |
 | `art` | true, false: the drawing on the dark and white faces | true |
 
-The watch stores it and applies it with `watch_face_set_config()`. Nothing sends it from the DASH phone
-app yet: that comes with the Bluetooth link.
+The watch stores it and applies it with `watch_face_set_config()`. The DASH phone app's Watch screen
+sends it over [the link](link.md) in a frame with `"m":"phone","t":"face"`.

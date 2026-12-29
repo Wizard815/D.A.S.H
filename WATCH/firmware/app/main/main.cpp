@@ -35,6 +35,7 @@
 #include "storage_service.h"
 #include "system_status.hpp"
 #include "watch_face.h"
+#include "watch_link.h"
 
 #ifdef ESP_UTILS_LOG_TAG
 #undef ESP_UTILS_LOG_TAG
@@ -385,5 +386,6 @@ extern "C" void app_main(void)
         LvLockGuard gui_guard;
         watch_face_start(display);
     }
+    watch_link_start(display);
     ESP_UTILS_LOGI("Brookesia firmware is ready");
 }
