@@ -11,12 +11,12 @@ namespace esp_brookesia::systems::phone {
 
 constexpr AppLauncherIcon::Data STYLESHEET_410_502_DARK_APP_LAUNCHER_ICON_DATA = {
     .main = {
-        .size = gui::StyleSize::SQUARE(200),
-        .layout_row_pad = 10,
+        .size = gui::StyleSize::SQUARE(128),
+        .layout_row_pad = 8,
     },
     .image = {
-        .default_size = gui::StyleSize::SQUARE(120),
-        .press_size = gui::StyleSize::SQUARE(110),
+        .default_size = gui::StyleSize::SQUARE(84),
+        .press_size = gui::StyleSize::SQUARE(76),
     },
     .label = {
         .text_font = gui::StyleFont::SIZE(16),
@@ -30,8 +30,8 @@ constexpr AppLauncherData STYLESHEET_410_502_DARK_APP_LAUNCHER_DATA = {
         .size = gui::StyleSize::RECT_PERCENT(100, 100),
     },
     .table = {
-        .default_num = 3,
-        .size = gui::StyleSize::RECT_PERCENT(100, 70),
+        .default_num = 1,
+        .size = gui::StyleSize::RECT_PERCENT(100, 86),
     },
     .indicator = {
         .main_size = gui::StyleSize::RECT_W_PERCENT(100, 20),

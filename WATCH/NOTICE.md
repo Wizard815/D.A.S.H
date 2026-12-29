@@ -15,3 +15,4 @@ Changes to the upstream code:
 - `main.cpp`, the build lists, `sdkconfig.defaults` and `partitions.csv` changed to match.
 - Time zone and time server changed to US Eastern and `pool.ntp.org`.
 - English FAT code page.
+- The app screen is a 3x3 grid (`main/dark/app_launcher_data.hpp`); it was two apps at a time.
