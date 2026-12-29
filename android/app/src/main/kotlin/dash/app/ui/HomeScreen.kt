@@ -14,12 +14,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dash.app.DashModel
+import dash.app.watch.WatchLink
 import dash.core.Atlas
 import kotlinx.coroutines.delay
 
 /** Like DASH's own Home: one card per mod, a title and one line. */
 @Composable
-fun HomeScreen(model: DashModel, padding: PaddingValues, open: (Tab) -> Unit, allowBluetooth: () -> Unit) {
+fun HomeScreen(model: DashModel, padding: PaddingValues, open: (Tab) -> Unit, openWatch: () -> Unit, allowBluetooth: () -> Unit) {
     val reports by model.reports.state.collectAsStateWithLifecycle()
     val settings by model.settings.collectAsStateWithLifecycle()
     val titan by model.titan.collectAsStateWithLifecycle()
@@ -48,6 +49,12 @@ fun HomeScreen(model: DashModel, padding: PaddingValues, open: (Tab) -> Unit, al
         item {
             InfoCard("FAITH", flag = if (faith.up == false) "Needs a look" else "", onClick = { open(Tab.FAITH) }) {
                 Text(faith.words)
+            }
+        }
+        item {
+            val watch by WatchLink.state.collectAsStateWithLifecycle()
+            InfoCard("Watch", onClick = openWatch) {
+                Text(watch.words)
             }
         }
         item {

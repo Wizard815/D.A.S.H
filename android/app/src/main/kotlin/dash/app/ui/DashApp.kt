@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import dash.app.DashModel
 import dash.app.R
 import dash.app.ble.BlePermissions
+import dash.app.watch.WatchLink
 
 enum class Tab(val label: String, val icon: Int) {
     HOME("Home", R.drawable.ic_home),
@@ -47,7 +48,10 @@ fun DashApp(model: DashModel, startTab: Tab? = null, opened: () -> Unit = {}) {
         if (BlePermissions.granted(ctx)) model.startBluetooth()
         model.refreshAll()
     }
-    BackHandler(enabled = tab != Tab.HOME) { tab = Tab.HOME }
+    // The watch has its own screen, opened from Home.
+    var watch by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { WatchLink.start(ctx) }
+    BackHandler(enabled = watch || tab != Tab.HOME) { if (watch) watch = false else tab = Tab.HOME }
 
     Scaffold(
         bottomBar = {
@@ -55,7 +59,7 @@ fun DashApp(model: DashModel, startTab: Tab? = null, opened: () -> Unit = {}) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
-                        onClick = { tab = t },
+                        onClick = { tab = t; watch = false },
                         icon = { Icon(painterResource(t.icon), contentDescription = null, modifier = Modifier.size(24.dp)) },
                         label = { Text(t.label) },
                     )
@@ -63,8 +67,8 @@ fun DashApp(model: DashModel, startTab: Tab? = null, opened: () -> Unit = {}) {
             }
         },
     ) { padding ->
-        when (tab) {
-            Tab.HOME -> HomeScreen(model, padding, open = { tab = it }, allowBluetooth = allowBluetooth)
+        if (watch) WatchScreen(padding, back = { watch = false }) else when (tab) {
+            Tab.HOME -> HomeScreen(model, padding, open = { tab = it }, openWatch = { watch = true }, allowBluetooth = allowBluetooth)
             Tab.ATLAS -> AtlasScreen(model, padding)
             Tab.TITAN -> TitanScreen(model, padding)
             Tab.FAITH -> FaithScreen(model, padding)
