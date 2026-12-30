@@ -129,7 +129,7 @@ void drawProjects(bool full) {
   const dash::Glance& g = projects->glance();
   char sum[40];
   dash::glanceSummary(g, sum, sizeof sum);
-  text(sum, W - 16, kTop + 20, 2, g.needsYou ? GOLD : MUTED, TR_DATUM);
+  text(sum, 16, kTop + 38, 2, g.needsYou ? GOLD : MUTED);  // under the heading: beside it they overlap
   if (nRows == 0) {
     drawProjectsMessage("No projects", "FAITH shows no projects for this token.");
     return;

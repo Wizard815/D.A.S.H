@@ -1,0 +1,3 @@
+{"up":11,"down":1,"pending":0,"notes":0,"every":60,
+ "down_list":[{"name":"Minecraft","detail":"no answer","cause":""}],
+ "services":[{"name":"Plex","status":"up"},{"name":"Minecraft","status":"down"},{"name":"Internet","status":"up"},{"name":"Home Assistant","status":"up"}]}

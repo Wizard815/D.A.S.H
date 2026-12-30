@@ -1,0 +1,6 @@
+{"projects":[
+ {"id":"sam","name":"Sam","needs_you":1,"working":1,"review":0,"threads":[
+  {"id":"t1","title":"Book the dentist","status":"waiting","stage":"needs_you","last":"Tuesday or Friday?"},
+  {"id":"t2","title":"Plan the camping trip","status":"working","stage":"working","last":"Checking campsites"}]},
+ {"id":"family","name":"Family","needs_you":0,"working":0,"review":1,"threads":[
+  {"id":"t3","title":"Grocery run","status":"done","stage":"review","last":"List is ready"}]}]}
