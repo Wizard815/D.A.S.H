@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D.A.S.H simulator</title>
+<style>
+  :root { color-scheme: dark; --bg:#171614; --card:#23211e; --text:#efe9dc; --muted:#a0988a; --gold:#c9a227; }
+  body { margin:0; font:15px system-ui,sans-serif; background:var(--bg); color:var(--text); }
+  main { display:flex; flex-wrap:wrap; gap:20px; padding:16px; align-items:flex-start; }
+  h1 { font-size:18px; margin:0; padding:16px 16px 0; }
+  nav, .row { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+  button, input { font:inherit; min-height:44px; border-radius:8px; border:1px solid var(--gold); background:var(--card); color:var(--text); padding:0 12px; }
+  button[aria-pressed="true"] { background:var(--gold); color:var(--bg); }
+  :focus-visible { outline:3px solid var(--gold); outline-offset:2px; }
+  [hidden] { display:none !important; }
+  #screen { display:block; width:auto; height:auto; max-width:100%; max-height:80vh; border:10px solid #000; border-radius:18px; touch-action:none; cursor:pointer; user-select:none; }
+  aside { flex:1; min-width:280px; }
+  #log { height:420px; overflow:auto; background:var(--card); border-radius:8px; padding:8px; font:13px ui-monospace,monospace; white-space:pre-wrap; word-break:break-word; }
+  #log .model, #log .ask { color:var(--gold); }
+  #log .board { color:var(--muted); }
+  input { flex:1; min-width:0; }
+  p { color:var(--muted); margin:6px 0; }
+</style>
+</head>
+<body>
+<h1>D.A.S.H simulator</h1>
+<main>
+  <section>
+    <nav id="tabs" aria-label="Board"></nav>
+    <img id="screen" alt="The board's screen" draggable="false">
+    <p id="how">Click to tap. Drag to swipe. Press and hold to hold.</p>
+    <p id="noscreen" hidden>A real board's display can't be read over USB. Look at the board. Its serial log is on this page.</p>
+    <div class="row" id="extras"></div>
+    <form class="row" id="send" hidden>
+      <label for="line">Send to the board</label>
+      <input id="line" autocomplete="off">
+      <button>Send</button>
+    </form>
+    <div class="row" id="ports"></div>
+    <p id="status" role="status"></p>
+  </section>
+  <aside>
+    <form class="row" id="ask">
+      <label for="q">Ask the model</label>
+      <input id="q" autocomplete="off" placeholder="What is on the screen?">
+      <button>Ask</button>
+    </form>
+    <p>The model answers when <code>model.py --watch</code> is running. It sees this screen and can tap it.</p>
+    <div id="log" aria-live="polite"></div>
+  </aside>
+</main>
+<script>
+// Every address is relative, so the page also works through Workshop's port proxy.
+const screenImg = document.getElementById('screen'), log = document.getElementById('log');
+let boards = [], board = null, seen = 0, down = null;
+const say = t => document.getElementById('status').textContent = t;
+async function post(act, body = {}) {
+  const r = await fetch(`b/${board.name}/${act}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  say(r.ok ? '' : (await r.json()).error);
+}
+const cmd = line => () => post('cmd', {line});
+const frame = o => cmd('phone ' + JSON.stringify(o));
+const air = o => cmd('espnow ' + JSON.stringify(o));
+const extras = {
+  dash: [
+    ['BOOT key (next tab)', async () => { await post('cmd', {line:'boot 1'}); setTimeout(cmd('boot 0'), 150); }],
+    ['Home Wi-Fi', cmd('wifi home')], ['Truck Wi-Fi', cmd('wifi truck')], ['No Wi-Fi', cmd('wifi off')],
+    ['Truck data arrives', async () => {
+      await post('cmd', {line:'espnow ' + JSON.stringify({m:'atlas',t:'hi',s:1,from:'truckd',up:120,ign:1,mode:'driving',ts:Math.floor(Date.now()/1000)})});
+      await post('cmd', {line:'espnow ' + JSON.stringify({m:'atlas',t:'obd',s:2,ect:92,oil:101,atf:85,v:14.1,rpm:1800,kph:96,fuel:62,l100:13.2,rng:402})});
+    }],
+    ['Engine code', air({m:'atlas',t:'dtc',s:3,mil:1,codes:['P0420','P0171']})],
+    ['Urgent alert', air({m:'atlas',t:'alert',s:4,id:'a_1',k:'cooler',lvl:3,msg:'Cooler is at 9 C'})],
+    ['Pairing code', cmd('pair 482913')], ['Low battery', cmd('battery 3400')],
+  ],
+  sketch: [['BOOT key', async () => { await post('cmd', {line:'boot 1'}); setTimeout(cmd('boot 0'), 150); }]],
+  watch: [
+    ['Call rings', frame({m:'phone',t:'call',state:'ring',who:'Alex'})],
+    ['Call ends', frame({m:'phone',t:'call',state:'end'})],
+    ['Message', frame({m:'phone',t:'msg',from:'Alex',text:'On my way, ten minutes.'})],
+    ['Dial face', frame({m:'phone',t:'face',style:'dial'})],
+    ['Dark face', frame({m:'phone',t:'face',style:'dark'})],
+    ['Pairing code', cmd('pair 482913')], ['Close pairing', cmd('pair 0')], ['Low battery', cmd('battery 9')],
+  ],
+  phone: [
+    ['Back', cmd('back')], ['Home', cmd('home')], ['Recent apps', cmd('recents')],
+    ['Wake screen', cmd('wake')], ['Recent errors', cmd('errors')],
+  ],
+  serial: [],
+};
+function button(label, run, parent) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = label; b.onclick = run; parent.append(b); return b;
+}
+function pick(b) {
+  board = b;
+  const serial = b.kind === 'serial';
+  screenImg.hidden = document.getElementById('how').hidden = serial;
+  document.getElementById('noscreen').hidden = document.getElementById('send').hidden = !serial;
+  screenImg.removeAttribute('src');
+  say('');
+  for (const t of document.getElementById('tabs').children) t.setAttribute('aria-pressed', t.dataset.name === b.name);
+  const e = document.getElementById('extras'); e.replaceChildren();
+  for (const [label, run] of extras[b.kind === 'sim' ? b.name : b.kind]) button(label, run, e);
+  if (b.kind !== 'phone') button(serial ? 'Reset the real board' : 'Restart board', () => post('restart'), e);
+}
+function at(ev) {
+  const r = screenImg.getBoundingClientRect(), edge = 10;
+  // The picture's own size, so a turned phone still maps right.
+  const w = screenImg.naturalWidth || board.width, h = screenImg.naturalHeight || board.height;
+  const x = (ev.clientX - r.left - edge) / (r.width - 2 * edge) * w;
+  const y = (ev.clientY - r.top - edge) / (r.height - 2 * edge) * h;
+  return {x: Math.round(Math.min(w - 1, Math.max(0, x))), y: Math.round(Math.min(h - 1, Math.max(0, y)))};
+}
+screenImg.onpointerdown = ev => { screenImg.setPointerCapture(ev.pointerId); down = {...at(ev), t: Date.now()}; };
+screenImg.onpointerup = ev => {
+  if (!down) return;
+  const up = at(ev), far = Math.hypot(up.x - down.x, up.y - down.y) > (screenImg.naturalWidth || 320) / 14;
+  if (far) post('swipe', {x1:down.x, y1:down.y, x2:up.x, y2:up.y});
+  else post(Date.now() - down.t > 600 ? 'hold' : 'tap', {x:down.x, y:down.y});
+  down = null;
+};
+document.getElementById('ask').onsubmit = ev => {
+  ev.preventDefault();
+  const q = document.getElementById('q');
+  if (q.value.trim()) post('ask', {text:q.value});
+  q.value = '';
+};
+document.getElementById('send').onsubmit = ev => {
+  ev.preventDefault();
+  const line = document.getElementById('line');
+  post('cmd', {line:line.value});
+  line.value = '';
+};
+async function screenLoop() {
+  try {
+    if (board && board.kind !== 'serial') {
+      const name = board.name, r = await fetch(`b/${name}/screen.png`);
+      if (r.ok && name === board.name) {
+        const old = screenImg.src;
+        screenImg.src = URL.createObjectURL(await r.blob());
+        if (old.startsWith('blob:')) screenImg.onload = () => URL.revokeObjectURL(old);
+      } else if (!r.ok) say((await r.json()).error);
+    }
+  } catch { say('The simulator is not answering.'); }
+  setTimeout(screenLoop, 300);
+}
+async function logLoop() {
+  try {
+    for (const e of await (await fetch(`events?after=${seen}`)).json()) {
+      seen = e.n;
+      const d = document.createElement('div');
+      d.className = e.who;
+      d.textContent = `${e.board} ${e.who === 'ask' ? 'you ask' : e.who}: ${e.text}`;
+      log.append(d); log.scrollTop = log.scrollHeight;
+    }
+  } catch {}
+  setTimeout(logLoop, 800);
+}
+// On the bench, real devices come and go: redraw the tabs when they do,
+// and show a real one as soon as it appears.
+let shown = '', ports = '';
+async function boardsOnce() {
+  const now = await (await fetch('boards')).json();
+  const names = JSON.stringify(now.map(b => [b.name, b.title]));
+  if (names === shown) return;
+  const fresh = now.find(b => b.kind !== 'sim' && !boards.some(o => o.name === b.name));
+  boards = now; shown = names;
+  const tabs = document.getElementById('tabs'); tabs.replaceChildren();
+  for (const b of boards) button(b.title, () => pick(b), tabs).dataset.name = b.name;
+  const next = fresh || (board && boards.find(b => b.name === board.name)) || boards[0];
+  if (next) pick(next);
+  else { board = null; screenImg.removeAttribute('src'); say('Nothing is plugged in, and no simulator is built.'); }
+}
+async function portsOnce() {
+  const r = await fetch('ports');
+  if (!r.ok) return false; // the plain simulator has no real ports
+  const list = await r.json(), text = JSON.stringify(list);
+  if (text === ports) return true;
+  ports = text;
+  const box = document.getElementById('ports'); box.replaceChildren();
+  for (const p of list) button(p.busy ? `In use: ${p.label}` : `${p.connected ? 'Disconnect' : 'Connect'} ${p.label}`, async () => {
+    const res = await fetch(p.connected ? 'disconnect' : 'connect',
+      {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({port:p.port})});
+    say(res.ok ? '' : (await res.json()).error);
+    await boardsOnce(); await portsOnce();
+  }, box).disabled = !!p.busy;
+  return true;
+}
+async function deviceLoop() {
+  let bench = true;
+  try { await boardsOnce(); bench = await portsOnce(); } catch {}
+  if (bench) setTimeout(deviceLoop, 2000);
+}
+(async () => {
+  await boardsOnce();
+  screenLoop(); logLoop(); deviceLoop();
+})();
+</script>
+</body>
+</html>
