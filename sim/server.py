@@ -5,6 +5,8 @@ Runs build/dash and build/watch, and serves their screens. Everything is on
 this computer: see README.md. Python's standard library only.
 """
 import argparse
+import base64
+import hmac
 import json
 import os
 import select
@@ -56,6 +58,8 @@ def png(width, height, rgb565):
 
 
 class Board:
+    kind = "sim"
+
     def __init__(self, name, title, width, height, log, env):
         self.name, self.title, self.width, self.height = name, title, width, height
         self.log, self.env = log, env
@@ -123,6 +127,15 @@ class Board:
             data = self.proc.stdout.read(w * h * 2)
         return png(w, h, data)
 
+    def command(self, line):
+        """A line typed into the board's own commands (see COMMANDS)."""
+        word, _, rest = line.partition(" ")
+        allowed = COMMANDS[self.name]
+        if word not in allowed or (allowed[word] and rest not in allowed[word]):
+            return False
+        self.send(line)
+        return True
+
     def point(self, x, y):
         x, y = int(x), int(y)
         if not (0 <= x < self.width and 0 <= y < self.height):
@@ -171,7 +184,20 @@ class Sim:
             b.stop()
 
 
-def make_handler(sim):
+def make_handler(sim, key=""):
+    """key: if set, every request needs it (browser password or Bearer)."""
+
+    def right_key(header):
+        kind, _, value = header.partition(" ")
+        if kind == "Basic":
+            try:
+                value = base64.b64decode(value).decode().partition(":")[2]
+            except ValueError:
+                return False
+        elif kind != "Bearer":
+            return False
+        return hmac.compare_digest(value.encode(), key.encode())
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -187,6 +213,18 @@ def make_handler(sim):
             self.end_headers()
             self.wfile.write(body)
 
+        def locked_out(self):
+            if not key or right_key(self.headers.get("Authorization", "")):
+                return False
+            body = b'{"error": "this page needs the key"}'
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="board bench"')
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return True
+
         def board(self, name):
             b = sim.boards.get(name)
             if not b:
@@ -194,6 +232,8 @@ def make_handler(sim):
             return b
 
         def do_GET(self):
+            if self.locked_out():
+                return
             url = urlsplit(self.path)
             parts = url.path.strip("/").split("/")
             try:
@@ -201,8 +241,10 @@ def make_handler(sim):
                     with open(os.path.join(HERE, "page.html"), "rb") as f:
                         return self.reply(200, f.read(), "text/html; charset=utf-8")
                 if url.path == "/boards":
-                    return self.reply(200, [{"name": b.name, "title": b.title, "width": b.width, "height": b.height}
-                                            for b in sim.boards.values()])
+                    return self.reply(200, [{"name": b.name, "title": b.title, "width": b.width, "height": b.height,
+                                             "kind": b.kind} for b in sim.boards.values()])
+                if url.path == "/ports" and hasattr(sim, "ports"):
+                    return self.reply(200, sim.ports())
                 if url.path == "/events":
                     after = int(parse_qs(url.query).get("after", ["0"])[0])
                     return self.reply(200, sim.log.after(after))
@@ -215,6 +257,8 @@ def make_handler(sim):
                 self.reply(409, {"error": str(e)})
 
         def do_POST(self):
+            if self.locked_out():
+                return
             # JSON only, so another website can't post here with a plain form.
             if not self.headers.get("Content-Type", "").startswith("application/json"):
                 return self.reply(415, {"error": "send application/json"})
@@ -224,6 +268,9 @@ def make_handler(sim):
                 if not 0 <= n <= 4096:
                     return self.reply(413, {"error": "too big"})
                 body = json.loads(self.rfile.read(n) or b"{}")
+                if parts in (["connect"], ["disconnect"]) and hasattr(sim, "ports"):
+                    getattr(sim, parts[0])(str(body["port"]))
+                    return self.reply(200, {"ok": True})
                 if len(parts) != 3 or parts[0] != "b":
                     return self.reply(404, {"error": "no such page"})
                 b, act = self.board(parts[1]), parts[2]
@@ -239,11 +286,8 @@ def make_handler(sim):
                     sim.log.add(b.name, who, "swipe {x1},{y1} to {x2},{y2}".format(**{k: int(body[k]) for k in ("x1", "y1", "x2", "y2")}))
                 elif act == "cmd":
                     line = str(body["line"])
-                    word, _, rest = line.partition(" ")
-                    allowed = COMMANDS[b.name]
-                    if word not in allowed or (allowed[word] and rest not in allowed[word]):
+                    if not b.command(line):
                         return self.reply(400, {"error": "not a command for this board"})
-                    b.send(line)
                     sim.log.add(b.name, who, line)
                 elif act == "restart":
                     b.restart()

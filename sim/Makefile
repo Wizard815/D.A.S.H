@@ -60,7 +60,10 @@ sketch: | $(OUT)
 run: all
 	python3 server.py
 
-test: all
-	python3 -m unittest -v test_sim
+bench:
+	python3 bench.py
 
-.PHONY: all deps run test sketch
+test: all
+	python3 -m unittest -v test_sim test_bench
+
+.PHONY: all deps run test sketch bench

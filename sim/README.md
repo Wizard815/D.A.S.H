@@ -34,6 +34,38 @@ To keep the network off, build the tools image once and put it where
 Workshop's Docker can pull it: `docker build -t dash-sim-tools sim/`, then
 add `--image <that image> --offline`.
 
+## The bench: a real ESP32 or Android phone
+
+Run this on the computer the USB cables go into (Linux), not in Workshop.
+
+```sh
+sudo apt install adb
+sudo usermod -aG dialout $USER     # once, then log in again
+BENCH_KEY=<12 characters or more> python3 sim/bench.py --host 0.0.0.0
+```
+
+Open `http://<that computer>:8091`. The browser asks for a password: type
+`BENCH_KEY` (any user name). Without `BENCH_KEY`, the bench prints a new
+password each start.
+
+- The emulated boards show if they are built (`make deps`, `make`). The real
+  ones get their own tabs when they appear.
+- **Phone:** turn on USB debugging, plug it in, and accept the question on the
+  phone. You see its screen and can tap and swipe. Use a spare phone: anyone
+  with the password, and any model you point at it, can see and touch
+  everything on it. A running Android emulator shows up the same way when no
+  phone is plugged in.
+- **ESP32:** press **Connect** next to its port. The bench never opens a port
+  by itself, because a server can have boards that do other jobs (such as a fan
+  controller). `--serial /dev/serial/by-id/...` connects one port every time.
+  You get its serial log, a box to send lines, and a reset button. Opening a
+  port restarts some boards.
+- A real board's display can't be read over USB. Look at the board.
+- The bench does not flash boards. Disconnect first, then flash as usual.
+- It uses plain `http`. Keep it on your own network.
+- A model on the phone: `BOARD_KEY=<BENCH_KEY> python3 sim/model.py --url
+  http://127.0.0.1:8091 --board phone "..."`.
+
 ## Write a sketch for it
 
 - ESP32 Arduino with a 320 x 480 TFT_eSPI screen. `Serial` output and pin
@@ -78,6 +110,7 @@ So flash the real board before you trust a change.
 | `dash/fixtures/` | made-up replies for FAITH, T.I.T.A.N and Home Assistant |
 | `watch/` | the stand-in watch |
 | `server.py`, `page.html` | the web page |
+| `bench.py` | the same page with real boards and phones |
 
-The server has no login. It listens on this computer only unless you pass
+`server.py` has no login. It listens on this computer only unless you pass
 `--host`.

@@ -13,7 +13,8 @@
   button, input { font:inherit; min-height:44px; border-radius:8px; border:1px solid var(--gold); background:var(--card); color:var(--text); padding:0 12px; }
   button[aria-pressed="true"] { background:var(--gold); color:var(--bg); }
   :focus-visible { outline:3px solid var(--gold); outline-offset:2px; }
-  #screen { display:block; max-width:100%; border:10px solid #000; border-radius:18px; touch-action:none; cursor:pointer; user-select:none; }
+  [hidden] { display:none !important; }
+  #screen { display:block; width:auto; height:auto; max-width:100%; max-height:80vh; border:10px solid #000; border-radius:18px; touch-action:none; cursor:pointer; user-select:none; }
   aside { flex:1; min-width:280px; }
   #log { height:420px; overflow:auto; background:var(--card); border-radius:8px; padding:8px; font:13px ui-monospace,monospace; white-space:pre-wrap; word-break:break-word; }
   #log .model, #log .ask { color:var(--gold); }
@@ -28,8 +29,15 @@
   <section>
     <nav id="tabs" aria-label="Board"></nav>
     <img id="screen" alt="The board's screen" draggable="false">
-    <p>Click to tap. Drag to swipe. Press and hold to hold.</p>
+    <p id="how">Click to tap. Drag to swipe. Press and hold to hold.</p>
+    <p id="noscreen" hidden>A real board's display can't be read over USB. Look at the board. Its serial log is on this page.</p>
     <div class="row" id="extras"></div>
+    <form class="row" id="send" hidden>
+      <label for="line">Send to the board</label>
+      <input id="line" autocomplete="off">
+      <button>Send</button>
+    </form>
+    <div class="row" id="ports"></div>
     <p id="status" role="status"></p>
   </section>
   <aside>
@@ -75,6 +83,11 @@ const extras = {
     ['Dark face', frame({m:'phone',t:'face',style:'dark'})],
     ['Pairing code', cmd('pair 482913')], ['Close pairing', cmd('pair 0')], ['Low battery', cmd('battery 9')],
   ],
+  phone: [
+    ['Back', cmd('back')], ['Home', cmd('home')], ['Recent apps', cmd('recents')],
+    ['Wake screen', cmd('wake')], ['Recent errors', cmd('errors')],
+  ],
+  serial: [],
 };
 function button(label, run, parent) {
   const b = document.createElement('button');
@@ -82,22 +95,28 @@ function button(label, run, parent) {
 }
 function pick(b) {
   board = b;
-  screenImg.width = b.width; screenImg.height = b.height;
-  for (const t of document.getElementById('tabs').children) t.setAttribute('aria-pressed', t.textContent === b.title);
+  const serial = b.kind === 'serial';
+  screenImg.hidden = document.getElementById('how').hidden = serial;
+  document.getElementById('noscreen').hidden = document.getElementById('send').hidden = !serial;
+  screenImg.removeAttribute('src');
+  say('');
+  for (const t of document.getElementById('tabs').children) t.setAttribute('aria-pressed', t.dataset.name === b.name);
   const e = document.getElementById('extras'); e.replaceChildren();
-  for (const [label, run] of extras[b.name]) button(label, run, e);
-  button('Restart board', () => post('restart'), e);
+  for (const [label, run] of extras[b.kind === 'sim' ? b.name : b.kind]) button(label, run, e);
+  if (b.kind !== 'phone') button(serial ? 'Reset the real board' : 'Restart board', () => post('restart'), e);
 }
 function at(ev) {
   const r = screenImg.getBoundingClientRect(), edge = 10;
-  const x = (ev.clientX - r.left - edge) / (r.width - 2 * edge) * board.width;
-  const y = (ev.clientY - r.top - edge) / (r.height - 2 * edge) * board.height;
-  return {x: Math.round(Math.min(board.width - 1, Math.max(0, x))), y: Math.round(Math.min(board.height - 1, Math.max(0, y)))};
+  // The picture's own size, so a turned phone still maps right.
+  const w = screenImg.naturalWidth || board.width, h = screenImg.naturalHeight || board.height;
+  const x = (ev.clientX - r.left - edge) / (r.width - 2 * edge) * w;
+  const y = (ev.clientY - r.top - edge) / (r.height - 2 * edge) * h;
+  return {x: Math.round(Math.min(w - 1, Math.max(0, x))), y: Math.round(Math.min(h - 1, Math.max(0, y)))};
 }
 screenImg.onpointerdown = ev => { screenImg.setPointerCapture(ev.pointerId); down = {...at(ev), t: Date.now()}; };
 screenImg.onpointerup = ev => {
   if (!down) return;
-  const up = at(ev), far = Math.hypot(up.x - down.x, up.y - down.y) > 24;
+  const up = at(ev), far = Math.hypot(up.x - down.x, up.y - down.y) > (screenImg.naturalWidth || 320) / 14;
   if (far) post('swipe', {x1:down.x, y1:down.y, x2:up.x, y2:up.y});
   else post(Date.now() - down.t > 600 ? 'hold' : 'tap', {x:down.x, y:down.y});
   down = null;
@@ -108,9 +127,15 @@ document.getElementById('ask').onsubmit = ev => {
   if (q.value.trim()) post('ask', {text:q.value});
   q.value = '';
 };
+document.getElementById('send').onsubmit = ev => {
+  ev.preventDefault();
+  const line = document.getElementById('line');
+  post('cmd', {line:line.value});
+  line.value = '';
+};
 async function screenLoop() {
   try {
-    if (board) {
+    if (board && board.kind !== 'serial') {
       const name = board.name, r = await fetch(`b/${name}/screen.png`);
       if (r.ok && name === board.name) {
         const old = screenImg.src;
@@ -133,10 +158,44 @@ async function logLoop() {
   } catch {}
   setTimeout(logLoop, 800);
 }
+// On the bench, real devices come and go: redraw the tabs when they do,
+// and show a real one as soon as it appears.
+let shown = '', ports = '';
+async function boardsOnce() {
+  const now = await (await fetch('boards')).json();
+  const names = JSON.stringify(now.map(b => [b.name, b.title]));
+  if (names === shown) return;
+  const fresh = now.find(b => b.kind !== 'sim' && !boards.some(o => o.name === b.name));
+  boards = now; shown = names;
+  const tabs = document.getElementById('tabs'); tabs.replaceChildren();
+  for (const b of boards) button(b.title, () => pick(b), tabs).dataset.name = b.name;
+  const next = fresh || (board && boards.find(b => b.name === board.name)) || boards[0];
+  if (next) pick(next);
+  else { board = null; screenImg.removeAttribute('src'); say('Nothing is plugged in, and no simulator is built.'); }
+}
+async function portsOnce() {
+  const r = await fetch('ports');
+  if (!r.ok) return false; // the plain simulator has no real ports
+  const list = await r.json(), text = JSON.stringify(list);
+  if (text === ports) return true;
+  ports = text;
+  const box = document.getElementById('ports'); box.replaceChildren();
+  for (const p of list) button(`${p.connected ? 'Disconnect' : 'Connect'} ${p.label}`, async () => {
+    const res = await fetch(p.connected ? 'disconnect' : 'connect',
+      {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({port:p.port})});
+    say(res.ok ? '' : (await res.json()).error);
+    await boardsOnce(); await portsOnce();
+  }, box);
+  return true;
+}
+async function deviceLoop() {
+  let bench = true;
+  try { await boardsOnce(); bench = await portsOnce(); } catch {}
+  if (bench) setTimeout(deviceLoop, 2000);
+}
 (async () => {
-  boards = await (await fetch('boards')).json();
-  for (const b of boards) button(b.title, () => pick(b), document.getElementById('tabs'));
-  pick(boards[0]); screenLoop(); logLoop();
+  await boardsOnce();
+  screenLoop(); logLoop(); deviceLoop();
 })();
 </script>
 </body>
