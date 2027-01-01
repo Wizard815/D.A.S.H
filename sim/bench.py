@@ -4,20 +4,29 @@
 Run it on the computer the USB cables go into. The emulated boards are shown
 if they are built (make deps, make). A phone shows up by itself once adb
 sees it. A serial board is only opened when you press Connect (or name it
-with --serial), so the bench never touches a board that does another job.
-Python's standard library only (adb for phones). See README.md.
+with --serial), and never while another program has it, so the bench stays
+off a board that does another job. With --remote it also shows the boards of
+a bench on another computer: that is how one station page reaches a board
+plugged into any server. Python's standard library only (adb for phones).
+See README.md.
 """
 import argparse
 import fcntl
+import fnmatch
 import glob
+import json
 import os
+import re
 import secrets
 import select
+import stat
 import struct
 import subprocess
 import termios
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import ThreadingHTTPServer
 
 import server
@@ -39,16 +48,40 @@ def find_ports(patterns=PORTS):
     return found
 
 
-def open_by_another(path):
-    """True if another process of this user (or any, as root) has it open."""
-    real = os.path.realpath(path)
+def held_devices():
+    """Device numbers of the character devices other processes have open.
+
+    By number, not path: another container may call the same port something
+    else. Sees this user's processes; root with the host's processes sees all.
+    """
+    held, me = set(), str(os.getpid())
     for fd in glob.glob("/proc/[0-9]*/fd/*"):
+        if fd.split("/")[2] == me:
+            continue
         try:
-            if os.readlink(fd) == real and fd.split("/")[2] != str(os.getpid()):
-                return True
+            info = os.stat(fd)
         except OSError:
-            pass
-    return False
+            continue
+        if stat.S_ISCHR(info.st_mode):
+            held.add(info.st_rdev)
+    return held
+
+
+def device_number(path):
+    try:
+        return os.stat(path).st_rdev
+    except OSError:
+        return None
+
+
+def skipped(path, patterns):
+    """True if any of the port's names matches a pattern to leave alone."""
+    real = os.path.realpath(path)
+    names = {path, real}
+    for alias in glob.glob("/dev/serial/by-*/*"):
+        if os.path.realpath(alias) == real:
+            names.add(alias)
+    return any(fnmatch.fnmatch(n, p) for n in names for p in patterns)
 
 
 class Serial:
@@ -58,7 +91,7 @@ class Serial:
     def __init__(self, path, log, baud=115200):
         self.path, self.log = path, log
         self.title = "Real ESP32 (" + os.path.basename(path)[:60] + ")"
-        if open_by_another(path):
+        if device_number(path) in held_devices():
             raise RuntimeError("another program has this port open")
         self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         try:
@@ -206,9 +239,87 @@ class Phone:
         pass
 
 
+class RemoteBoard:
+    """A board on another computer's bench, worked through that bench."""
+
+    def __init__(self, host, info):
+        self.host, self.far = host, info["name"]
+        self.kind = info["kind"]
+        self.name = f"{host.name}-{self.far}"
+        self.title = f"{info['title']} on {host.name}"
+        self.width, self.height = int(info["width"]), int(info["height"])
+
+    def act(self, what, **body):
+        return self.host.request(f"b/{self.far}/{what}", body)
+
+    def screen(self):
+        return self.host.request(f"b/{self.far}/screen.png")
+
+    def gesture(self, x1, y1, x2, y2, ms):
+        if (int(x1), int(y1)) != (int(x2), int(y2)):
+            self.act("swipe", x1=int(x1), y1=int(y1), x2=int(x2), y2=int(y2))
+        else:
+            self.act("hold" if ms >= 500 else "tap", x=int(x1), y=int(y1))
+
+    def command(self, line):
+        self.act("cmd", line=line)
+        return True
+
+    def restart(self):
+        self.act("restart")
+
+    def stop(self):
+        pass
+
+
+class Host:
+    """Another computer's bench (name=http://address:port)."""
+
+    def __init__(self, name, url, key):
+        if not re.fullmatch(r"[a-z0-9_]{1,24}", name) or not url.startswith(("http://", "https://")):
+            raise ValueError(f"write a remote as name=http://address:port, not {name}={url}")
+        self.name, self.url, self.key = name, url.rstrip("/"), key
+        self.boards, self.ports, self.seen = [], [], 0
+
+    def request(self, path, body=None, timeout=20):
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + self.key}
+        data = None if body is None else json.dumps(body).encode()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"{self.url}/{path}", data, headers),
+                                        timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                raise RuntimeError(f"{self.name} refused the key (BENCH_REMOTE_KEY)")
+            try:
+                why = json.loads(e.read())["error"]
+            except (ValueError, KeyError):
+                why = f"error {e.code}"
+            raise RuntimeError(f"{self.name}: {why}")
+        except OSError:
+            raise RuntimeError(f"{self.name} isn't answering")
+
+    def refresh(self, log):
+        try:
+            far = json.loads(self.request("boards", timeout=5))
+            # Its emulated boards are left out: this page has its own.
+            self.boards = [RemoteBoard(self, b) for b in far if b["kind"] in ("serial", "phone")]
+            self.ports = json.loads(self.request("ports", timeout=5))
+            for e in json.loads(self.request(f"events?after={self.seen}", timeout=5)):
+                self.seen = e["n"]
+                if e["who"] in ("board", "bench"):  # what you and the model did is logged here
+                    log.add(f"{self.name}-{e['board']}", e["who"], e["text"])
+        except (RuntimeError, ValueError, KeyError, TypeError):
+            self.boards, self.ports, self.seen = [], [], 0
+            raise
+
+
 class Bench:
-    def __init__(self, log, sims, patterns=PORTS, serial="", phone="", baud=115200):
+    def __init__(self, log, sims, patterns=PORTS, serial="", phone="", baud=115200,
+                 skip=(), hosts=(), usb=True):
         self.log, self.sims, self.patterns, self.baud = log, sims, patterns, baud
+        self.skip, self.hosts, self.usb = list(skip), list(hosts), usb
+        self.host_said = {}
         self.wanted, self.only_phone = serial, phone
         self.esp = self.phone = None
         self.said = ""
@@ -223,18 +334,27 @@ class Bench:
 
     def refresh(self):
         """Picks up what was plugged in or pulled out."""
+        for host in self.hosts:  # outside the lock: one that is off is slow
+            try:
+                host.refresh(self.log)
+                self.host_said[host.name] = ""
+            except (RuntimeError, ValueError, KeyError, TypeError) as e:
+                if self.host_said.get(host.name) != str(e):
+                    self.host_said[host.name] = str(e)
+                    self.log.add("bench", "bench", str(e))
         with self.lock:
             if self.esp and (not self.esp.alive or not os.path.exists(self.esp.path)):
                 self.log.add("bench", "bench", "the serial board went away")
                 self.esp.stop()
                 self.esp = None
-            if not self.esp and self.wanted and os.path.exists(self.wanted):
+            if not self.esp and self.wanted and os.path.exists(self.wanted) and not skipped(self.wanted, self.skip):
                 try:
                     self.esp = Serial(self.wanted, self.log, self.baud)
                     self.log.add("bench", "bench", "connected to " + self.wanted)
                 except (OSError, RuntimeError) as e:
                     self.note(str(e))
-            self.find_phone()
+            if self.usb:
+                self.find_phone()
             self.publish()
 
     def find_phone(self):
@@ -254,18 +374,42 @@ class Bench:
 
     def publish(self):
         boards = dict(self.sims)
-        for real in (self.esp, self.phone):
+        for real in [self.esp, self.phone] + [b for h in self.hosts for b in h.boards]:
             if real:
                 boards[real.name] = real
         self.boards = boards  # swapped whole, so requests never see half a list
 
+    def own_ports(self):
+        if not self.usb:
+            return []
+        return [p for p in find_ports(self.patterns) if not skipped(p, self.skip)]
+
     def ports(self):
         here = self.esp.path if self.esp else ""
-        return [{"port": p, "label": os.path.basename(p)[:60], "connected": p == here}
-                for p in find_ports(self.patterns)]
+        held = held_devices()
+        found = [{"port": p, "label": os.path.basename(p)[:60], "connected": p == here,
+                  "busy": p != here and device_number(p) in held} for p in self.own_ports()]
+        for h in self.hosts:
+            found += [{**p, "port": f"{h.name}|{p['port']}", "label": f"{p['label']} on {h.name}"}
+                      for p in h.ports]
+        return found
+
+    def far_port(self, what, port):
+        """Passes a Connect or Disconnect on to the bench that has the port."""
+        name, _, path = port.partition("|")
+        for h in self.hosts:
+            if h.name == name and path:
+                h.request(what, {"port": path})
+                h.refresh(self.log)
+                with self.lock:
+                    self.publish()
+                return True
+        return False
 
     def connect(self, port):
-        if port not in find_ports(self.patterns):
+        if self.far_port("connect", port):
+            return
+        if port not in self.own_ports():
             raise ValueError("no such serial port")
         with self.lock:
             if self.esp:
@@ -278,6 +422,8 @@ class Bench:
             self.publish()
 
     def disconnect(self, port):
+        if self.far_port("disconnect", port):
+            return
         with self.lock:
             if not self.esp or self.esp.path != port:
                 raise ValueError("not connected to that port")
@@ -309,15 +455,30 @@ def main():
     ap.add_argument("--serial", default="", help="connect to this port whenever it is there (/dev/serial/by-id/...)")
     ap.add_argument("--phone", default="", help="only this adb serial")
     ap.add_argument("--baud", type=int, default=115200, choices=[9600, 57600, 115200, 230400, 460800, 921600])
+    ap.add_argument("--no-sim", action="store_true", help="only real devices (a USB helper on a server)")
+    ap.add_argument("--no-usb", action="store_true", help="no local devices (a station page)")
+    ap.add_argument("--remote", action="append", default=[], metavar="NAME=URL",
+                    help="another computer's bench; also BENCH_REMOTES, comma separated")
+    ap.add_argument("--skip", action="append", default=[], metavar="PATTERN",
+                    help="never list this port, such as '*1a86*'; also BENCH_SKIP, comma separated")
     args = ap.parse_args()
+    listed = lambda name: [v.strip() for v in os.environ.get(name, "").split(",") if v.strip()]
+    remote_key = os.environ.get("BENCH_REMOTE_KEY", "")
+    try:
+        hosts = [Host(*r.partition("=")[::2], remote_key) for r in args.remote + listed("BENCH_REMOTES")]
+    except ValueError as e:
+        raise SystemExit(str(e))
+    if hosts and not remote_key:
+        raise SystemExit("set BENCH_REMOTE_KEY to the other bench's BENCH_KEY")
     key = os.environ.get("BENCH_KEY", "")
     if key and len(key) < 12:
         raise SystemExit("BENCH_KEY needs 12 characters or more")
     if not key:
         key = secrets.token_urlsafe(18)
         print(f"password for this run (any user name): {key}\nset BENCH_KEY to keep one", flush=True)
-    log, sims = sim_boards(server.Log(), args.sketch)
-    bench = Bench(log, sims, serial=args.serial, phone=args.phone, baud=args.baud)
+    log, sims = (server.Log(), {}) if args.no_sim else sim_boards(server.Log(), args.sketch)
+    bench = Bench(log, sims, serial=args.serial, phone=args.phone, baud=args.baud,
+                  skip=args.skip + listed("BENCH_SKIP"), hosts=hosts, usb=not args.no_usb)
 
     def watch():
         while True:

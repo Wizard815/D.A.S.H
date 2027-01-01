@@ -6,6 +6,7 @@ import json
 import os
 import pty
 import stat
+import subprocess
 import tempfile
 import threading
 import time
@@ -150,7 +151,7 @@ class BenchTest(unittest.TestCase):
         board, link = self.plug_board()
         self.bench.refresh()
         self.assertEqual([], self.names())  # never opened by itself
-        self.assertEqual([{"port": link, "label": "ttyFAKE", "connected": False}],
+        self.assertEqual([{"port": link, "label": "ttyFAKE", "connected": False, "busy": False}],
                          json.loads(self.call("/ports")[1]))
         self.assertEqual(409, self.call("/connect", {"port": "/etc/passwd"})[0])
         self.assertEqual(200, self.call("/connect", {"port": link})[0])
@@ -179,6 +180,61 @@ class BenchTest(unittest.TestCase):
         self.bench.wanted = link
         self.bench.refresh()
         self.assertEqual(["esp"], self.names())
+
+    def test_port_held_by_another_program_is_refused(self):
+        board, link = self.plug_board()
+        holder = subprocess.Popen(["sleep", "30"], stdin=os.open(link, os.O_RDWR | os.O_NOCTTY))
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        time.sleep(0.2)
+        self.assertTrue(self.bench.ports()[0]["busy"])
+        self.assertEqual(409, self.call("/connect", {"port": link})[0])
+
+    def test_skipped_port_is_never_listed(self):
+        board, link = self.plug_board()
+        self.bench.skip = ["*FAKE*"]
+        self.bench.wanted = link
+        self.bench.refresh()
+        self.assertEqual([], self.bench.ports())
+        self.assertEqual([], self.names())
+        self.assertEqual(409, self.call("/connect", {"port": link})[0])
+
+    def test_station_works_a_board_on_another_computer(self):
+        # self.bench is the helper on the server; the station has no USB.
+        board, link = self.plug_board()
+        self.plug_phone()
+        self.bench.refresh()
+        log = server.Log()
+        station = bench.Bench(log, {}, usb=False, hosts=[bench.Host("codebox", self.url, KEY)])
+        http = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(station, KEY))
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        self.addCleanup(http.server_close)
+        self.addCleanup(http.shutdown)
+        self.url = f"http://127.0.0.1:{http.server_address[1]}"  # talk to the station
+
+        station.refresh()
+        self.assertEqual(["codebox-phone"], self.names())
+        self.assertEqual("codebox|" + link, json.loads(self.call("/ports")[1])[0]["port"])
+        self.assertEqual(200, self.call("/connect", {"port": "codebox|" + link})[0])
+        self.assertEqual(["codebox-esp", "codebox-phone"], sorted(self.names()))
+        self.assertTrue(self.call("/b/codebox-phone/screen.png")[1].startswith(b"\x89PNG"))
+        self.assertEqual(200, self.call("/b/codebox-phone/tap", {"x": 7, "y": 8})[0])
+        self.assertIn("-s R5TEST shell input tap 7 8", self.calls())
+        self.assertEqual(200, self.call("/b/codebox-esp/cmd", {"line": "ping"})[0])
+        self.assertEqual(b"ping\n", os.read(board, 100))
+        os.write(board, b"pong from codebox\n")
+        time.sleep(0.5)
+        station.refresh()
+        self.assertTrue(any(e["board"] == "codebox-esp" and e["text"] == "pong from codebox" for e in log.after(0)))
+        self.assertEqual(200, self.call("/disconnect", {"port": "codebox|" + link})[0])
+        self.assertEqual(["codebox-phone"], self.names())
+
+    def test_station_says_when_a_computer_is_off(self):
+        log = server.Log()
+        station = bench.Bench(log, {}, usb=False, hosts=[bench.Host("unraid", "http://127.0.0.1:1", KEY)])
+        station.refresh()
+        station.refresh()
+        self.assertEqual(["unraid isn't answering"], [e["text"] for e in log.after(0)])
 
 
 if __name__ == "__main__":

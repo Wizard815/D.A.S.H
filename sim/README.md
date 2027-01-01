@@ -36,35 +36,67 @@ add `--image <that image> --offline`.
 
 ## The bench: a real ESP32 or Android phone
 
-Run this on the computer the USB cables go into (Linux), not in Workshop.
+The bench is the simulator page plus real devices. It has two parts:
+
+- a **USB helper** on each server you plug into (codebox, Unraid);
+- a **station** in Workshop: one page with the emulated boards and whatever the
+  helpers have.
+
+A station can't reach USB itself, so the helper passes the board to it over
+your network. Plug into either server and it shows on the station in a few
+seconds, with its own tab.
+
+### 1. USB helper, on each server
 
 ```sh
-sudo apt install adb
-sudo usermod -aG dialout $USER     # once, then log in again
-BENCH_KEY=<12 characters or more> python3 sim/bench.py --host 0.0.0.0
+cd sim/agent
+cp .env.example .env    # set BENCH_KEY, 12 characters or more
+docker compose up -d --build
 ```
 
-Open `http://<that computer>:8091`. The browser asks for a password: type
-`BENCH_KEY` (any user name). Without `BENCH_KEY`, the bench prints a new
-password each start.
+### 2. The station
 
-- The emulated boards show if they are built (`make deps`, `make`). The real
-  ones get their own tabs when they appear.
+Save these as `<Workshop data>/settings/bench.env`:
+
+```
+BENCH_KEY=<password for the station page>
+BENCH_REMOTES=codebox=http://<codebox>:8091,unraid=http://<unraid>:8091
+BENCH_REMOTE_KEY=<the helpers' BENCH_KEY>
+```
+
+Press **Station** in Workshop (or send `/api/runs`) with this repo's forge copy:
+
+```json
+{"repo": "<owner>/D.A.S.H", "ref": "<branch>", "build": "sim/station.Dockerfile",
+ "keep": true, "hours": 336, "minutes": 30, "cpus": 2, "memory_mb": 4096,
+ "network": true, "settings": "bench"}
+```
+
+Open the station's web page. The browser asks for a password: type
+`BENCH_KEY` (any user name). The station ends when its hours run out (336, which is
+14 days, is the most); start it again the same way.
+
+### Using it
+
 - **Phone:** turn on USB debugging, plug it in, and accept the question on the
   phone. You see its screen and can tap and swipe. Use a spare phone: anyone
-  with the password, and any model you point at it, can see and touch
-  everything on it. A running Android emulator shows up the same way when no
-  phone is plugged in.
-- **ESP32:** press **Connect** next to its port. The bench never opens a port
-  by itself, because a server can have boards that do other jobs (such as a fan
-  controller). `--serial /dev/serial/by-id/...` connects one port every time.
-  You get its serial log, a box to send lines, and a reset button. Opening a
-  port restarts some boards.
+  with a key, and any model you point at it, can see and touch everything on
+  it.
+- **ESP32:** press **Connect** next to its port. You get its serial log, a box
+  to send lines, and a reset button. Opening a port restarts some boards.
+- The bench never opens a port by itself, and refuses one that another program
+  has open (shown as "In use"). To hide a port for good, such as a fan
+  controller, add it to `BENCH_SKIP` in the helper's `.env`.
 - A real board's display can't be read over USB. Look at the board.
 - The bench does not flash boards. Disconnect first, then flash as usual.
 - It uses plain `http`. Keep it on your own network.
-- A model on the phone: `BOARD_KEY=<BENCH_KEY> python3 sim/model.py --url
-  http://127.0.0.1:8091 --board phone "..."`.
+- A model on a phone: `BOARD_KEY=<BENCH_KEY> python3 sim/model.py --url
+  <station page> --board codebox-phone "..."`.
+
+### Without Workshop
+
+One computer can do both: `BENCH_KEY=... python3 sim/bench.py --host 0.0.0.0`
+(needs `adb`, and your user in the `dialout` group).
 
 ## Write a sketch for it
 
@@ -111,6 +143,7 @@ So flash the real board before you trust a change.
 | `watch/` | the stand-in watch |
 | `server.py`, `page.html` | the web page |
 | `bench.py` | the same page with real boards and phones |
+| `agent/`, `station.Dockerfile` | the USB helper for a server, and the Workshop station |
 
 `server.py` has no login. It listens on this computer only unless you pass
 `--host`.

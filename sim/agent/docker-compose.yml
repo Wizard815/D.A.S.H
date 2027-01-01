@@ -1,0 +1,33 @@
+# Runs on the computer the USB cable goes into (codebox or Unraid).
+# Anyone with BENCH_KEY can see and tap a plugged-in phone and write to a
+# board, so keep the key private and this on your own network.
+services:
+  bench-usb:
+    build:
+      context: ..
+      dockerfile: agent/Dockerfile
+    container_name: bench-usb
+    restart: unless-stopped
+    network_mode: host # phones re-appear after a replug; listens on 8091
+    command: ["--port", "${BENCH_PORT:-8091}"]
+    # Sees the host's processes, only so it can refuse a serial port that
+    # another program (a fan controller's bridge) already has open.
+    pid: host
+    cap_add: [SYS_PTRACE]
+    security_opt: [apparmor=unconfined]
+    # USB serial (188, 166) and USB devices (189), also ones plugged in later.
+    device_cgroup_rules:
+      - "c 188:* rmw"
+      - "c 166:* rmw"
+      - "c 189:* rmw"
+    volumes:
+      - /dev:/dev
+      - adb-keys:/root/.android # so the phone is asked only once
+    environment:
+      BENCH_KEY: ${BENCH_KEY:?set BENCH_KEY in .env}
+      BENCH_SKIP: ${BENCH_SKIP:-}
+      ADB_LIBUSB: "0" # scan /dev/bus/usb
+      ANDROID_ADB_SERVER_PORT: "5038" # stays clear of an adb already on the host
+
+volumes:
+  adb-keys:

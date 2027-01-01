@@ -180,12 +180,12 @@ async function portsOnce() {
   if (text === ports) return true;
   ports = text;
   const box = document.getElementById('ports'); box.replaceChildren();
-  for (const p of list) button(`${p.connected ? 'Disconnect' : 'Connect'} ${p.label}`, async () => {
+  for (const p of list) button(p.busy ? `In use: ${p.label}` : `${p.connected ? 'Disconnect' : 'Connect'} ${p.label}`, async () => {
     const res = await fetch(p.connected ? 'disconnect' : 'connect',
       {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({port:p.port})});
     say(res.ok ? '' : (await res.json()).error);
     await boardsOnce(); await portsOnce();
-  }, box);
+  }, box).disabled = !!p.busy;
   return true;
 }
 async function deviceLoop() {

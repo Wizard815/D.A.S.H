@@ -126,7 +126,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("task", nargs="?")
     ap.add_argument("--url", default="http://127.0.0.1:8090", help="the simulator")
-    ap.add_argument("--board", default="dash", choices=["dash", "watch", "sketch", "phone"])
+    ap.add_argument("--board", default="dash", help="dash, watch, sketch, phone or codebox-phone (the tab's board)")
     ap.add_argument("--steps", type=int, default=6)
     ap.add_argument("--watch", action="store_true", help="answer the page's Ask box, on the board it was typed on")
     args = ap.parse_args()
